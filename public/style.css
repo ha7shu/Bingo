@@ -3,34 +3,28 @@
    ========================================================================== */
 
 :root{
-  /* desk */
   --desk-1:#1c1916;
 
-  /* paper */
   --paper-1:#f8f2e2;
   --paper-2:#efe7d0;
   --kraft-1:#e8dec1;
   --kraft-2:#d9cbab;
 
-  /* ink */
   --ink:#1d1a15;
   --ink-2:#4a453c;
   --ink-3:#8c8272;
   --ink-4:#bfb59c;
   --ink-5:#dfd6bd;
 
-  /* pen */
   --pen-red:#c4342a;
   --pen-red-hi:#e34539;
   --pen-green:#4e7a52;
   --marker:#f2c94c;
 
-  /* geometry */
   --radius-sm:3px;
   --radius:5px;
   --radius-lg:8px;
 
-  /* type */
   --serif:'Fraunces', Georgia, 'Times New Roman', serif;
   --hand:'Caveat', 'Segoe Script', cursive;
   --ui:'Inter', system-ui, -apple-system, sans-serif;
@@ -261,7 +255,6 @@ body.game-active .tb-tagline{display:none}
   font-family:var(--hand);
   font-size:16px;color:var(--ink-2);
 }
-
 .pc-copy{
   margin:0 0 22px;
   font-size:13.5px;line-height:1.65;
@@ -341,7 +334,6 @@ body.game-active .tb-tagline{display:none}
   text-align:center;
 }
 
-/* buttons */
 .btn{
   padding:11px 18px;
   border-radius:var(--radius);
@@ -350,10 +342,9 @@ body.game-active .tb-tagline{display:none}
   color:var(--ink);
   font-weight:600;font-size:13px;
   cursor:pointer;
-  transition:background .15s ease, border-color .15s ease, transform .1s ease;
+  transition:background .15s ease, border-color .15s ease;
 }
 .btn:hover{background:#fff;border-color:var(--ink-3)}
-.btn:active{transform:translateY(1px)}
 .btn.primary{background:var(--ink);color:var(--paper-1);border-color:var(--ink)}
 .btn.primary:hover{background:#2a2620;border-color:#2a2620}
 .btn.big{
@@ -406,7 +397,7 @@ body.game-active .tb-tagline{display:none}
    ========================================================================== */
 .game{
   flex:1 1 auto;
-  display:flex;align-items:center;justify-content:center;
+  display:flex;align-items:stretch;justify-content:center;
   gap:clamp(16px, 3vw, 44px);
   min-height:0;overflow:hidden;
   padding:6px 0;
@@ -427,39 +418,26 @@ body.game-active .tb-tagline{display:none}
     0 0 0 1px #00000010,
     0 12px 26px #00000055,
     0 32px 64px #0000003a;
-  transition:transform .35s cubic-bezier(.3,1,.4,1), box-shadow .35s ease;
-  will-change:transform;
+  /* No transforms here — the sheet stays pixel-steady. Turn state is
+     communicated via the topbar and the owner-name ink colour. */
 }
 .sheet::before{
-  content:"";position:absolute;inset:0;
+  content:"";
+  position:absolute;inset:0;
   border-radius:inherit;pointer-events:none;
   background:
     radial-gradient(circle at 12% 8%, #00000007 0, transparent 4%),
     radial-gradient(circle at 82% 22%, #00000005 0, transparent 3%);
   mix-blend-mode:multiply;
 }
-.sheet.mine{transform:rotate(-.5deg)}
-.sheet.theirs{transform:rotate(.55deg);opacity:.94}
+/* Static, subtle paper rotation — never animated, never toggled */
+.sheet.mine{transform:rotate(-.35deg)}
+.sheet.theirs{transform:rotate(.4deg)}
 
-/* desk physics on turn change */
-body.turn-me .sheet.mine{
-  transform:rotate(-.5deg) translateY(-6px);
-  box-shadow:
-    0 1px 0 #ffffff55 inset,
-    0 0 0 1px #00000010,
-    0 20px 38px #00000066,
-    0 48px 90px #00000045;
-}
-body.turn-them .sheet.mine{transform:rotate(-.5deg) translateY(2px)}
-body.turn-them .sheet.theirs{
-  transform:rotate(.55deg) translateY(-6px);
-  opacity:1;
-  box-shadow:
-    0 1px 0 #ffffff55 inset,
-    0 0 0 1px #00000010,
-    0 20px 38px #00000066,
-    0 48px 90px #00000045;
-}
+/* Active-sheet indicator: the owner name flips to red ink */
+.sheet-owner{transition:color .35s ease}
+body.turn-me .sheet.mine .sheet-owner{color:var(--pen-red)}
+body.turn-them .sheet.theirs .sheet-owner{color:var(--pen-red)}
 
 .sheet-head{
   display:flex;align-items:baseline;justify-content:space-between;
@@ -485,11 +463,11 @@ body.turn-them .sheet.theirs{
   font-family:var(--serif);
   font-weight:700;font-size:16px;letter-spacing:2px;
   color:var(--ink-5);
-  transition:color .35s ease, transform .35s ease;
+  transition:color .35s ease;
 }
-.bingo-track span.done{color:var(--pen-red);transform:rotate(-4deg)}
+.bingo-track span.done{color:var(--pen-red)}
 
-/* board */
+/* Board */
 .board-wrap{
   position:relative;
   flex:1 1 auto;min-height:0;
@@ -503,7 +481,6 @@ body.turn-them .sheet.theirs{
   grid-template-rows:repeat(5,1fr);
   gap:5px;
 }
-
 .cell{
   position:relative;
   padding:0;
@@ -516,27 +493,20 @@ body.turn-them .sheet.theirs{
   font-size:clamp(15px,2.1vw,24px);
   font-variant-numeric:tabular-nums;
   cursor:pointer;
-  transition:background .15s ease, border-color .15s ease, transform .12s ease;
+  transition:background .14s ease, border-color .14s ease;
+  /* No :active transform — the cell must not move when tapped. */
 }
 .cell .num{
   position:relative;z-index:1;
   display:grid;place-items:center;
   width:100%;height:100%;
-  transition:color .2s ease, opacity .2s ease;
+  transition:color .18s ease, opacity .18s ease;
 }
 .cell:not(:disabled):hover{background:#00000008;border-color:var(--ink-3)}
-.cell:not(:disabled):active{
-  transform:scale(.94);
-  background:#00000012;
-  transition-duration:.07s;
-}
+.cell:not(:disabled):active{background:#00000016}
 .cell:disabled{cursor:default}
 .cell.cut{background:#00000006;border-color:var(--ink-5)}
 .cell.cut .num{color:var(--ink-3);opacity:.55}
-.cell.sel{
-  background:linear-gradient(180deg, transparent 45%, var(--marker) 45%, var(--marker) 62%, transparent 62%);
-  border-color:var(--ink-3);
-}
 .cell.disabled:not(.cut) .num{opacity:.55}
 .cell:focus-visible{
   outline:none;
@@ -577,7 +547,7 @@ body.turn-them .sheet.theirs{
   100%{stroke-dashoffset:0;filter:blur(0)}
 }
 
-/* Winner stamp drawn on the winning sheet */
+/* Winner stamp */
 .stamp-win{
   position:absolute;inset:0;
   display:grid;place-items:center;
@@ -620,7 +590,7 @@ body.turn-them .sheet.theirs{
 .foot-score b{font-size:22px;margin-right:2px}
 .foot-score span{color:var(--ink-3);font-size:14px}
 
-/* Hidden cover on the opponent's sheet */
+/* Hidden cover on opponent's sheet */
 .sheet-cover{
   position:absolute;inset:0;
   display:grid;place-items:center;
@@ -654,39 +624,7 @@ body.turn-them .sheet.theirs{
 }
 
 /* ==========================================================================
-   PICKBAR (mobile confirm)
-   ========================================================================== */
-.pickbar{
-  position:fixed;
-  left:12px;right:12px;
-  bottom:calc(12px + env(safe-area-inset-bottom, 0px));
-  z-index:30;
-  display:none;gap:8px;
-  padding:10px;
-  background:linear-gradient(180deg, var(--paper-1), var(--paper-2));
-  color:var(--ink);
-  border-radius:var(--radius-lg);
-  box-shadow:
-    0 1px 0 #ffffff66 inset,
-    0 0 0 1px #00000018,
-    0 18px 40px #00000066;
-  animation:pickUp .22s ease-out;
-}
-.pickbar.show{display:flex}
-.pickbar .btn{
-  flex:1;padding:13px;font-size:14px;
-  background:#ffffffcc;color:var(--ink);
-  border:1px solid var(--ink-4);
-}
-.pickbar .btn:hover{background:#fff}
-.pickbar .btn.primary{
-  background:var(--ink);color:var(--paper-1);
-  border-color:var(--ink);
-}
-@keyframes pickUp{from{transform:translateY(20px);opacity:0}}
-
-/* ==========================================================================
-   PLAY AGAIN (floating, shows on game over)
+   PLAY AGAIN
    ========================================================================== */
 .play-again{
   position:fixed;
@@ -694,8 +632,7 @@ body.turn-them .sheet.theirs{
   transform:translateX(-50%) translateY(20px);
   opacity:0;pointer-events:none;
   padding:12px 26px;
-  border:0;
-  border-radius:999px;
+  border:0;border-radius:999px;
   background:var(--ink);
   color:var(--paper-1);
   font-weight:600;font-size:14px;
@@ -704,7 +641,11 @@ body.turn-them .sheet.theirs{
   box-shadow:0 14px 32px #00000080, 0 2px 6px #00000055;
   transition:opacity .3s ease, transform .3s ease, background .15s ease;
 }
-.play-again.show{opacity:1;transform:translateX(-50%) translateY(0);pointer-events:auto}
+.play-again.show{
+  opacity:1;
+  transform:translateX(-50%) translateY(0);
+  pointer-events:auto;
+}
 .play-again:hover{background:#2a2620}
 .play-again[hidden]{display:none}
 
@@ -731,50 +672,99 @@ body.turn-them .sheet.theirs{
 /* ==========================================================================
    RESPONSIVE
    ========================================================================== */
+
+/* Tablet / small desktop — two sheets shrink together */
 @media (max-width: 900px){
   .tb-tagline{display:none}
   .sheet{width:min(100%, 420px);padding:14px 14px 10px}
   .board{gap:4px}
 }
 
-@media (max-width: 640px){
+/* Mobile — one sheet at a time */
+@media (max-width: 720px){
   .page{padding:10px 10px 12px;gap:8px}
   .topbar{grid-template-columns:auto 1fr auto;gap:8px;min-height:36px}
   .wordmark{font-size:16px;letter-spacing:5px}
-  .turn-note{padding:6px 12px 6px 10px;font-size:15px}
+  .turn-note{padding:6px 12px 6px 10px;font-size:15px;max-width:52vw}
   .rt-label{display:none}
   .rt-code{font-size:12px;letter-spacing:2px}
   .room-tag{padding:6px 9px}
   .icon-btn{width:32px;height:32px;font-size:14px}
   .leave-btn{padding:7px 11px;font-size:11px}
 
-  .game{gap:10px;padding:2px 0}
-  .sheet{width:min(100%, 46vw);padding:10px 8px 8px;border-radius:5px}
-  .sheet-head{padding-bottom:6px;margin-bottom:6px}
-  .sheet-owner{font-size:12px}
+  /* Stack sheets vertically; only the player's own sheet is shown */
+  .game{
+    flex-direction:column;
+    align-items:stretch;
+    justify-content:flex-start;
+    gap:10px;
+    overflow-y:auto;
+    overflow-x:hidden;
+    scrollbar-width:none;
+    padding:0;
+  }
+  .game::-webkit-scrollbar{display:none}
+  .sheet{
+    width:100%;
+    max-width:none;
+    transform:none;              /* no rotation on mobile */
+    flex:0 0 auto;
+  }
+  .sheet.theirs{display:none}
+  .game.finished .sheet.theirs{display:flex}
+  .game:not(.finished) .sheet.mine{flex:1 1 auto}
+
+  .sheet-head{padding-bottom:7px;margin-bottom:7px}
+  .sheet-owner{font-size:14px}
   .sheet-role{display:none}
-  .bingo-track{gap:3px;margin-bottom:6px}
-  .bingo-track span{font-size:12px;padding:3px 0;letter-spacing:1px}
-  .board{gap:3px}
-  .cell{border-radius:2px;font-size:clamp(11px, 3.2vw, 16px)}
-  .sheet-foot{padding-top:6px;margin-top:6px}
-  .foot-score{font-size:12px}
-  .foot-score b{font-size:16px}
-  .foot-label{font-size:12px}
+  .bingo-track{gap:3px;margin-bottom:7px}
+  .bingo-track span{font-size:13px;padding:3px 0;letter-spacing:1px}
+  .board{gap:4px}
+  .cell{border-radius:2px;font-size:clamp(14px, 5vw, 22px)}
+  .sheet-foot{padding-top:6px;margin-top:7px}
+  .foot-score{font-size:13px}
+  .foot-score b{font-size:18px}
+  .foot-label{font-size:13px}
 
   .paper-card{padding:22px 18px 18px}
   .pc-title{font-size:24px}
   .pc-stamp{width:44px;height:44px;font-size:13px}
   .pc-copy{font-size:12.5px;margin-bottom:16px}
   .inv-code{font-size:24px;letter-spacing:6px}
+
+  .play-again{bottom:20px;padding:12px 22px;font-size:13px}
 }
 
+/* Small phones */
+@media (max-width: 400px){
+  .turn-note{font-size:14px;padding:6px 10px}
+  .cell{font-size:clamp(12px, 5.4vw, 18px)}
+  .pc-copy{display:none}
+}
+
+/* Very short viewports — trim chrome, keep the board fully visible */
 @media (max-height: 680px){
   .pc-copy{display:none}
   .pc-head{margin-bottom:12px;padding-bottom:10px}
   .sheet{padding:10px 10px 8px}
   .bingo-track{margin-bottom:6px}
   .sheet-foot{padding-top:6px;margin-top:6px}
+}
+
+/* Landscape phones — sheets side by side again since width is available */
+@media (max-width: 900px) and (orientation: landscape) and (max-height: 520px){
+  .game{
+    flex-direction:row;
+    align-items:center;
+    overflow:hidden;
+  }
+  .sheet{width:min(48vw, 380px);padding:10px 10px 8px}
+  .sheet.theirs{display:flex}
+  .game:not(.finished) .sheet.mine{flex:0 0 auto}
+  .game:not(.finished) .sheet.theirs{display:flex}
+  .sheet-cover{display:grid}
+  .bingo-track{display:none}
+  .sheet-head{padding-bottom:6px;margin-bottom:6px}
 }
 
 @media (prefers-reduced-motion: reduce){

@@ -8,7 +8,6 @@
   let state = null;
   let rejoining = false;
 
-  let pending = null;          // number awaiting mobile confirm
   let muted = false;
   let ac = null;
 
@@ -19,7 +18,6 @@
 
   const $ = id => document.getElementById(id);
   const letters = ["B", "I", "N", "G", "O"];
-  const coarse = matchMedia("(pointer:coarse)").matches;
   const SVG_NS = "http://www.w3.org/2000/svg";
 
   const NAME_KEY = "bingo-name";
@@ -126,35 +124,6 @@
     return null;
   }
 
-  /* ============================== picking ============================ */
-  function callNumber(n) {
-    pending = null;
-    syncPick();
-    send({ type: "call", number: n });
-  }
-
-  function pick(n) {
-    pending = n;
-    sfx.tap();
-    renderBoard($("board1"), state.boards[myPlayer], true);
-    syncPick();
-  }
-
-  function syncPick() {
-    const bar = $("pickbar");
-    if (pending == null) {
-      bar.classList.remove("show");
-      bar.innerHTML = "";
-      return;
-    }
-    bar.innerHTML =
-      `<button class="btn" type="button" id="pkCancel">Cancel</button>
-       <button class="btn primary" type="button" id="pkGo">Call ${pending}</button>`;
-    bar.classList.add("show");
-    $("pkCancel").onclick = () => { pending = null; syncPick(); render(); };
-    $("pkGo").onclick = () => callNumber(pending);
-  }
-
   /* ============================== feedback =========================== */
   function toast(msg) {
     const t = $("toast");
@@ -253,7 +222,10 @@
         $("roomCode").textContent = roomCode;
         $("leave").hidden = false;
         history.replaceState(null, "", `?room=${roomCode}`);
-        saveSession({ code: roomCode, token: m.token, player: myPlayer, name: $("name").value.trim() });
+        saveSession({
+          code: roomCode, token: m.token,
+          player: myPlayer, name: $("name").value.trim()
+        });
         if (myPlayer === 0 && !m.resumed) showInvite();
         if (m.resumed) toast("Reconnected to your game.");
         return;
@@ -261,12 +233,10 @@
 
       if (m.type === "state") {
         const prev = state;
-        if (pending != null && (m.cut.includes(pending) || m.turn !== myPlayer || m.finished)) pending = null;
         state = m;
         trackFresh(prev);
         render();
         handleEvents(prev);
-        syncPick();
       }
     };
   }
@@ -353,6 +323,9 @@
     sheet2.classList.toggle("winner", theyWon);
     cover2.hidden = finished;
 
+    /* mobile: show both sheets stacked once finished */
+    $("game").classList.toggle("finished", finished);
+
     /* play again button */
     const btn = $("playAgain");
     btn.hidden = !finished;
@@ -409,7 +382,6 @@
       let cls = "cell";
       if (isCut) cls += " cut";
       if (isOwn && !isCut && !myTurn) cls += " disabled";
-      if (isOwn && pending === n) cls += " sel";
       if (b.className !== cls) b.className = cls;
 
       const txt = String(n);
@@ -419,7 +391,11 @@
       if (b.getAttribute("aria-label") !== label) b.setAttribute("aria-label", label);
 
       b.disabled = !isOwn || !myTurn;
-      b.onclick = () => { if (!myTurn || isCut) return; coarse ? pick(n) : callNumber(n); };
+      b.onclick = () => {
+        if (!myTurn || isCut) return;
+        sfx.tap();
+        send({ type: "call", number: n });
+      };
     });
   }
 
@@ -438,7 +414,7 @@
 
       const cx = 10 + (i % 5) * 20;
       const cy = 10 + Math.floor(i / 5) * 20;
-      const h = 4;   // half-width of the cross (a real pen mark, not a slab)
+      const h = 4;
 
       const g = document.createElementNS(SVG_NS, "g");
       g.dataset.n = n;
@@ -530,8 +506,6 @@
     $("pane-join").classList.toggle("active", tab === "join");
   }
 
-  /* Invite link handling: pre-fill the code and land on the Join tab
-     unless we already have a session for this room (then we just resume). */
   function initFromUrl() {
     const urlRoom = (new URLSearchParams(location.search).get("room") || "").toUpperCase();
     if (!urlRoom) return;
@@ -627,10 +601,10 @@
 
   /* Fire the win chime + confetti exactly once per finish. */
   let lastFinished = false;
-  const origRender = render;
+  const _render = render;
   render = function () {
     const wasFinished = lastFinished;
-    origRender();
+    _render();
     lastFinished = !!(state && state.finished);
     if (lastFinished && !wasFinished) celebrate();
   };
