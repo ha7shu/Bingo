@@ -9,7 +9,7 @@ app.use(express.static(path.join(__dirname, "public")));
 app.get("/healthz", (_req, res) => res.json({ ok: true }));
 
 const server = http.createServer(app);
-const wss = new WebSocket.Server({ server, path: "/ws" });
+const wss = new WebSocket.Server({ server, path: "/ws", maxPayload: 1024 });
 const rooms = new Map();
 
 const PORT = process.env.PORT || 10000;
@@ -69,11 +69,9 @@ function calculateLines(board, cutSet) {
   return count;
 }
 
-function getCompletedWords(board, cutSet) {
+function getBingoProgress(lineCount) {
   const letters = ["B","I","N","G","O"];
-  return letters.filter((_, c) =>
-    [0,1,2,3,4].every(r => cutSet.has(board[r*5+c]))
-  );
+  return letters.slice(0, Math.min(5, lineCount));
 }
 
 function publicState(room, viewer) {
@@ -106,6 +104,7 @@ function error(ws, message) {
 }
 
 wss.on("connection", ws => {
+  ws.on("error", () => {}); // a bad socket must never crash the process
   let room = null;
   let player = null;
 
@@ -116,10 +115,12 @@ wss.on("connection", ws => {
 
     if (msg.type === "create") {
       if (room) return error(ws,"You are already in a room.");
+      const name = String(msg.name || "").trim();
+      if (!name) return error(ws,"Your name is required.");
       room = makeRoom();
       player = 0;
       room.connected[0] = ws;
-      room.names[0] = String(msg.name || "Player 1").slice(0,20);
+      room.names[0] = name.slice(0,20);
       send(ws, {type:"joined", player, code:room.code});
       broadcast(room);
       return;
@@ -132,10 +133,12 @@ wss.on("connection", ws => {
       if (!found) return error(ws,"Room not found. Check the code.");
       const slot = found.connected[0] ? 1 : 0;
       if (found.connected[0] && found.connected[1]) return error(ws,"That room is full.");
+      const name = String(msg.name || "").trim();
+      if (!name) return error(ws,"Your name is required.");
       room = found;
       player = slot;
       room.connected[player] = ws;
-      room.names[player] = String(msg.name || `Player ${player+1}`).slice(0,20);
+      room.names[player] = name.slice(0,20);
       send(ws, {type:"joined", player, code:room.code});
       broadcast(room);
       return;
@@ -145,8 +148,9 @@ wss.on("connection", ws => {
 
     if (msg.type === "call") {
       if (room.finished) return error(ws,"The game is over.");
-      if (room.connected[0] && room.connected[1] && room.turn !== player)
-        return error(ws,"It is not your turn.");
+      if (!(room.connected[0] && room.connected[1]))
+        return error(ws,"Wait for your friend to join.");
+      if (room.turn !== player) return error(ws,"It is not your turn.");
 
       const n = Number(msg.number);
       const board = room.boards[player];
@@ -158,7 +162,7 @@ wss.on("connection", ws => {
       const cutSet = new Set(room.cut);
       const before = room.lines.slice();
       room.lines = room.boards.map(b => calculateLines(b, cutSet));
-      room.words = room.boards.map(b => getCompletedWords(b, cutSet));
+      room.words = room.lines.map(getBingoProgress);
       room.event = {seq:room.event.seq+1, n, by:player, gained:room.lines.map((l,i)=>l-before[i])};
 
       if (room.lines[0] >= 5 || room.lines[1] >= 5) {
@@ -172,6 +176,8 @@ wss.on("connection", ws => {
     }
 
     if (msg.type === "restart") {
+      if (!(room.connected[0] && room.connected[1]))
+        return error(ws,"Wait for your friend to join.");
       room.boards = [newBoard(), newBoard()];
       room.cut = [];
       room.turn = 0;
