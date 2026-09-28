@@ -1,1 +1,6 @@
-node_modules
+# runtime state — do not commit
+rooms.json
+node_modules/
+.env
+*.log
+.DS_Store
