@@ -18,7 +18,6 @@
 
   const $ = id => document.getElementById(id);
   const letters = ["B", "I", "N", "G", "O"];
-  const SVG_NS = "http://www.w3.org/2000/svg";
 
   const NAME_KEY = "bingo-name";
   const MUTE_KEY = "bingo-muted";
@@ -108,20 +107,6 @@
     const d2 = LINE_SEQ.map(i => board[i * 5 + (4 - i)]);
     if (d2.every(n => cutSet.has(n))) out.push({ key: "d2", cells: d2 });
     return out;
-  }
-
-  function lineEndpoints(key) {
-    if (key[0] === "r") {
-      const y = 10 + Number(key.slice(1)) * 20;
-      return { x1: 5, y1: y, x2: 95, y2: y };
-    }
-    if (key[0] === "c") {
-      const x = 10 + Number(key.slice(1)) * 20;
-      return { x1: x, y1: 5, x2: x, y2: 95 };
-    }
-    if (key === "d1") return { x1: 5, y1: 5, x2: 95, y2: 95 };
-    if (key === "d2") return { x1: 95, y1: 5, x2: 5, y2: 95 };
-    return null;
   }
 
   /* ============================== feedback =========================== */
@@ -304,24 +289,17 @@
 
     renderBoard($("board1"), myBoard, true);
     renderBoard($("board2"), oppBoard || Array(25).fill(""), false);
-    renderInk($("ink1"), myBoard, myLines, myPrev, state.cut);
-    renderInk($("ink2"), oppBoard || Array(25).fill(""), oppLines, oppPrev, state.cut);
+    renderStrikes($("strikes1"), myLines, myPrev);
+    renderStrikes($("strikes2"), oppLines, oppPrev);
 
     prevLineKeys[myPlayer] = new Set(myLines.map(l => l.key));
     prevLineKeys[1 - myPlayer] = new Set(oppLines.map(l => l.key));
     firstState = false;
 
     /* winner stamp + opponent reveal */
-    const sheet1 = $("sheet1");
-    const sheet2 = $("sheet2");
-    const cover2 = $("cover2");
-
-    const iWon = finished && state.winner === myPlayer;
-    const theyWon = finished && state.winner !== myPlayer;
-
-    sheet1.classList.toggle("winner", iWon);
-    sheet2.classList.toggle("winner", theyWon);
-    cover2.hidden = finished;
+    $("sheet1").classList.toggle("winner", finished && state.winner === myPlayer);
+    $("sheet2").classList.toggle("winner", finished && state.winner !== myPlayer);
+    $("cover2").hidden = finished;
 
     /* mobile: show both sheets stacked once finished */
     $("game").classList.toggle("finished", finished);
@@ -340,6 +318,9 @@
     document.title = (myTurn && document.hidden)
       ? "● Your turn — BINGO"
       : "BINGO — Two sheets, one game";
+
+    /* Reflow boards so they stay perfectly square */
+    scheduleBoardFit();
   }
 
   function updateBingoTracker(el, words) {
@@ -382,6 +363,7 @@
       let cls = "cell";
       if (isCut) cls += " cut";
       if (isOwn && !isCut && !myTurn) cls += " disabled";
+      if (isCut && n === freshN) cls += " fresh";
       if (b.className !== cls) b.className = cls;
 
       const txt = String(n);
@@ -399,57 +381,33 @@
     });
   }
 
-  /* -------- SVG ink: X marks + line strikes -------- */
-  function renderInk(svg, board, lines, prevKeys, cutArr) {
-    const cutsG = svg.querySelector(".ink-cuts");
-    const linesG = svg.querySelector(".ink-lines");
-    const cutSet = new Set(cutArr);
-
-    /* X marks */
+  /* -------- completed-line strikes (DOM elements, CSS-positioned) -------- */
+  function renderStrikes(el, lines, prevKeys) {
     const present = new Set();
-    board.forEach((n, i) => {
-      if (!cutSet.has(n)) return;
-      present.add(String(n));
-      if (cutsG.querySelector(`[data-n="${n}"]`)) return;
-
-      const cx = 10 + (i % 5) * 20;
-      const cy = 10 + Math.floor(i / 5) * 20;
-      const h = 4;
-
-      const g = document.createElementNS(SVG_NS, "g");
-      g.dataset.n = n;
-      if (n === freshN) g.classList.add("animating");
-
-      const l1 = document.createElementNS(SVG_NS, "line");
-      l1.setAttribute("x1", cx - h); l1.setAttribute("y1", cy - h);
-      l1.setAttribute("x2", cx + h); l1.setAttribute("y2", cy + h);
-
-      const l2 = document.createElementNS(SVG_NS, "line");
-      l2.setAttribute("x1", cx + h); l2.setAttribute("y1", cy - h);
-      l2.setAttribute("x2", cx - h); l2.setAttribute("y2", cy + h);
-
-      g.append(l1, l2);
-      cutsG.appendChild(g);
-    });
-    [...cutsG.children].forEach(g => {
-      if (!present.has(g.dataset.n)) g.remove();
-    });
-
-    /* strikes for completed lines */
-    const lineKeys = new Set(lines.map(l => l.key));
     lines.forEach(l => {
-      if (linesG.querySelector(`[data-line="${l.key}"]`)) return;
-      const geom = lineEndpoints(l.key);
-      if (!geom) return;
-      const el = document.createElementNS(SVG_NS, "line");
-      el.setAttribute("x1", geom.x1); el.setAttribute("y1", geom.y1);
-      el.setAttribute("x2", geom.x2); el.setAttribute("y2", geom.y2);
-      el.dataset.line = l.key;
-      if (!prevKeys.has(l.key)) el.classList.add("new");
-      linesG.appendChild(el);
+      present.add(l.key);
+      if (el.querySelector(`[data-line="${l.key}"]`)) return;
+
+      const s = document.createElement("div");
+      s.className = "strike";
+
+      if (l.key[0] === "r") {
+        s.classList.add("row");
+        s.style.setProperty("--idx", l.key.slice(1));
+      } else if (l.key[0] === "c") {
+        s.classList.add("col");
+        s.style.setProperty("--idx", l.key.slice(1));
+      } else {
+        s.classList.add("diag", l.key);
+      }
+      if (!prevKeys.has(l.key)) s.classList.add("new");
+
+      s.dataset.line = l.key;
+      el.appendChild(s);
     });
-    [...linesG.children].forEach(el => {
-      if (!lineKeys.has(el.dataset.line)) el.remove();
+
+    [...el.children].forEach(c => {
+      if (!present.has(c.dataset.line)) c.remove();
     });
   }
 
@@ -467,6 +425,71 @@
     else if (e.key === "End") next = idx - c + 4;
     if (next >= 0) { e.preventDefault(); cells[next].focus(); }
   }
+
+  /* ========================== board fitting ========================== */
+  /* Set explicit pixel size on each visible board-wrap so the board is
+     always a perfect square — this keeps crosses and line strikes aligned
+     no matter what the flex layout would otherwise do. */
+  let fitScheduled = false;
+  function scheduleBoardFit() {
+    if (fitScheduled) return;
+    fitScheduled = true;
+    requestAnimationFrame(() => {
+      fitScheduled = false;
+      fitBoards();
+    });
+  }
+
+  function fitBoards() {
+    const game = $("game");
+    if (!game || game.hidden) return;
+
+    const sheets = [...game.querySelectorAll(".sheet")].filter(s => s.offsetParent !== null);
+    if (!sheets.length) return;
+
+    const gameRect = game.getBoundingClientRect();
+    const cs = getComputedStyle(game);
+    const isColumn = cs.flexDirection === "column";
+    const gap = parseFloat(cs.gap) || 0;
+    const n = sheets.length;
+
+    const cellByW = isColumn
+      ? gameRect.width
+      : (gameRect.width - gap * (n - 1)) / n;
+    const cellByH = isColumn
+      ? (gameRect.height - gap * (n - 1)) / n
+      : gameRect.height;
+
+    sheets.forEach(sheet => {
+      const wrap = sheet.querySelector(".board-wrap");
+      if (!wrap) return;
+
+      const scs = getComputedStyle(sheet);
+      const pT = parseFloat(scs.paddingTop) || 0;
+      const pB = parseFloat(scs.paddingBottom) || 0;
+      const pL = parseFloat(scs.paddingLeft) || 0;
+      const pR = parseFloat(scs.paddingRight) || 0;
+
+      let chrome = 0;
+      for (const sel of [".sheet-head", ".bingo-track", ".sheet-foot"]) {
+        const el = sheet.querySelector(sel);
+        if (!el) continue;
+        const ecs = getComputedStyle(el);
+        chrome += el.getBoundingClientRect().height;
+        chrome += (parseFloat(ecs.marginTop) || 0);
+        chrome += (parseFloat(ecs.marginBottom) || 0);
+      }
+
+      const availH = cellByH - pT - pB - chrome;
+      const availW = cellByW - pL - pR;
+      const size = Math.max(100, Math.floor(Math.min(availH, availW)));
+      wrap.style.width = size + "px";
+      wrap.style.height = size + "px";
+    });
+  }
+
+  window.addEventListener("resize", scheduleBoardFit);
+  window.addEventListener("orientationchange", scheduleBoardFit);
 
   /* ============================== win ================================ */
   function celebrate() {

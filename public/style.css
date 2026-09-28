@@ -19,7 +19,6 @@
   --pen-red:#c4342a;
   --pen-red-hi:#e34539;
   --pen-green:#4e7a52;
-  --marker:#f2c94c;
 
   --radius-sm:3px;
   --radius:5px;
@@ -397,7 +396,7 @@ body.game-active .tb-tagline{display:none}
    ========================================================================== */
 .game{
   flex:1 1 auto;
-  display:flex;align-items:stretch;justify-content:center;
+  display:flex;align-items:center;justify-content:center;
   gap:clamp(16px, 3vw, 44px);
   min-height:0;overflow:hidden;
   padding:6px 0;
@@ -418,8 +417,6 @@ body.game-active .tb-tagline{display:none}
     0 0 0 1px #00000010,
     0 12px 26px #00000055,
     0 32px 64px #0000003a;
-  /* No transforms here — the sheet stays pixel-steady. Turn state is
-     communicated via the topbar and the owner-name ink colour. */
 }
 .sheet::before{
   content:"";
@@ -430,11 +427,10 @@ body.game-active .tb-tagline{display:none}
     radial-gradient(circle at 82% 22%, #00000005 0, transparent 3%);
   mix-blend-mode:multiply;
 }
-/* Static, subtle paper rotation — never animated, never toggled */
 .sheet.mine{transform:rotate(-.35deg)}
 .sheet.theirs{transform:rotate(.4deg)}
 
-/* Active-sheet indicator: the owner name flips to red ink */
+/* Active-sheet indicator: owner name flips to red ink */
 .sheet-owner{transition:color .35s ease}
 body.turn-me .sheet.mine .sheet-owner{color:var(--pen-red)}
 body.turn-them .sheet.theirs .sheet-owner{color:var(--pen-red)}
@@ -467,11 +463,13 @@ body.turn-them .sheet.theirs .sheet-owner{color:var(--pen-red)}
 }
 .bingo-track span.done{color:var(--pen-red)}
 
-/* Board */
+/* Board wrap: JS sets explicit px size to guarantee a perfect square.
+   Fallback aspect-ratio keeps it square if JS hasn't run yet. */
 .board-wrap{
   position:relative;
-  flex:1 1 auto;min-height:0;
-  width:100%;aspect-ratio:1;
+  flex:0 0 auto;
+  width:100%;
+  aspect-ratio:1;
   margin:0 auto;
 }
 .board{
@@ -481,6 +479,8 @@ body.turn-them .sheet.theirs .sheet-owner{color:var(--pen-red)}
   grid-template-rows:repeat(5,1fr);
   gap:5px;
 }
+
+/* cells */
 .cell{
   position:relative;
   padding:0;
@@ -494,7 +494,6 @@ body.turn-them .sheet.theirs .sheet-owner{color:var(--pen-red)}
   font-variant-numeric:tabular-nums;
   cursor:pointer;
   transition:background .14s ease, border-color .14s ease;
-  /* No :active transform — the cell must not move when tapped. */
 }
 .cell .num{
   position:relative;z-index:1;
@@ -506,45 +505,95 @@ body.turn-them .sheet.theirs .sheet-owner{color:var(--pen-red)}
 .cell:not(:disabled):active{background:#00000016}
 .cell:disabled{cursor:default}
 .cell.cut{background:#00000006;border-color:var(--ink-5)}
-.cell.cut .num{color:var(--ink-3);opacity:.55}
+/* Number stays dark enough to read through the cross */
+.cell.cut .num{color:var(--ink-2);opacity:.9}
 .cell.disabled:not(.cut) .num{opacity:.55}
 .cell:focus-visible{
   outline:none;
   box-shadow:0 0 0 2px var(--ink), 0 0 0 3px var(--paper-1);
-  z-index:2;
+  z-index:3;
 }
 
-/* SVG ink layer */
-.ink-layer{
+/* Cross drawn with CSS pseudo-elements on the cell itself — always
+   inside the cell, regardless of board aspect ratio. */
+.cell.cut::before,
+.cell.cut::after{
+  content:"";
+  position:absolute;
+  left:50%;top:50%;
+  width:76%;
+  height:1.3px;
+  background:var(--pen-red);
+  border-radius:2px;
+  pointer-events:none;
+}
+.cell.cut::before{transform:translate(-50%,-50%) rotate(45deg)}
+.cell.cut::after {transform:translate(-50%,-50%) rotate(-45deg)}
+
+/* fresh cut: two strokes appear in sequence, like a pen */
+.cell.fresh::before{animation:crossA .22s ease-out backwards}
+.cell.fresh::after {animation:crossB .22s ease-out .13s backwards}
+@keyframes crossA{
+  from{opacity:0;transform:translate(-50%,-50%) rotate(45deg) scale(.4)}
+  to  {opacity:1;transform:translate(-50%,-50%) rotate(45deg) scale(1)}
+}
+@keyframes crossB{
+  from{opacity:0;transform:translate(-50%,-50%) rotate(-45deg) scale(.4)}
+  to  {opacity:1;transform:translate(-50%,-50%) rotate(-45deg) scale(1)}
+}
+
+/* Completed-line strikes drawn with DOM elements */
+.strikes{
   position:absolute;inset:0;
-  pointer-events:none;overflow:visible;
+  pointer-events:none;
+  z-index:2;
 }
-.ink-layer line{
-  stroke-linecap:round;
-  stroke-dasharray:220;
-  stroke-dashoffset:0;
+.strike{
+  position:absolute;
+  background:var(--pen-red);
+  border-radius:2px;
 }
-.ink-layer .ink-cuts line{
-  stroke:var(--pen-red);
-  stroke-width:1.9;
+/* rows: horizontal line through row centre, indexed 0..4 */
+.strike.row{
+  left:2%; right:2%;
+  height:1.4px;
+  top:calc(10% + var(--idx) * 20%);
+  transform:translateY(-50%);
+  transform-origin:left center;
 }
-.ink-layer .ink-lines line{
-  stroke:var(--pen-red);
-  stroke-width:1.6;
+/* cols: vertical line through column centre */
+.strike.col{
+  top:2%; bottom:2%;
+  width:1.4px;
+  left:calc(10% + var(--idx) * 20%);
+  transform:translateX(-50%);
+  transform-origin:top center;
 }
-.ink-layer .ink-lines line.new{
-  animation:inkDraw .6s cubic-bezier(.3,.9,.4,1) forwards;
+/* diagonals: corner to corner */
+.strike.diag{
+  width:141%;
+  height:1.4px;
+  left:-20.5%;
+  top:50%;
+  transform-origin:center;
 }
-.ink-layer .ink-cuts g.animating line:nth-child(1){
-  animation:inkDraw .22s ease-out forwards;
+.strike.diag.d1{transform:translateY(-50%) rotate(45deg)}
+.strike.diag.d2{transform:translateY(-50%) rotate(-45deg)}
+
+.strike.new.row{animation:strikeRow .45s ease-out both}
+.strike.new.col{animation:strikeCol .45s ease-out both}
+.strike.new.diag{animation:strikeDiag .45s ease-out both}
+@keyframes strikeRow{
+  from{transform:translateY(-50%) scaleX(0);opacity:0}
+  to  {transform:translateY(-50%) scaleX(1);opacity:1}
 }
-.ink-layer .ink-cuts g.animating line:nth-child(2){
-  animation:inkDraw .22s ease-out .14s forwards;
+@keyframes strikeCol{
+  from{transform:translateX(-50%) scaleY(0);opacity:0}
+  to  {transform:translateX(-50%) scaleY(1);opacity:1}
 }
-@keyframes inkDraw{
-  0%{stroke-dashoffset:220;filter:blur(1.2px)}
-  60%{filter:blur(.3px)}
-  100%{stroke-dashoffset:0;filter:blur(0)}
+@keyframes strikeDiag{
+  from{opacity:0}
+  to  {opacity:1}
 }
 
 /* Winner stamp */
@@ -554,7 +603,7 @@ body.turn-them .sheet.theirs .sheet-owner{color:var(--pen-red)}
   pointer-events:none;
   opacity:0;
   transition:opacity .5s ease .25s;
-  z-index:4;
+  z-index:3;
 }
 .stamp-win svg{
   width:min(70%, 260px);
@@ -672,15 +721,13 @@ body.turn-them .sheet.theirs .sheet-owner{color:var(--pen-red)}
 /* ==========================================================================
    RESPONSIVE
    ========================================================================== */
-
-/* Tablet / small desktop — two sheets shrink together */
 @media (max-width: 900px){
   .tb-tagline{display:none}
   .sheet{width:min(100%, 420px);padding:14px 14px 10px}
   .board{gap:4px}
 }
 
-/* Mobile — one sheet at a time */
+/* Mobile: one sheet visible; both stacked once finished */
 @media (max-width: 720px){
   .page{padding:10px 10px 12px;gap:8px}
   .topbar{grid-template-columns:auto 1fr auto;gap:8px;min-height:36px}
@@ -692,7 +739,6 @@ body.turn-them .sheet.theirs .sheet-owner{color:var(--pen-red)}
   .icon-btn{width:32px;height:32px;font-size:14px}
   .leave-btn{padding:7px 11px;font-size:11px}
 
-  /* Stack sheets vertically; only the player's own sheet is shown */
   .game{
     flex-direction:column;
     align-items:stretch;
@@ -707,12 +753,11 @@ body.turn-them .sheet.theirs .sheet-owner{color:var(--pen-red)}
   .sheet{
     width:100%;
     max-width:none;
-    transform:none;              /* no rotation on mobile */
+    transform:none;
     flex:0 0 auto;
   }
   .sheet.theirs{display:none}
   .game.finished .sheet.theirs{display:flex}
-  .game:not(.finished) .sheet.mine{flex:1 1 auto}
 
   .sheet-head{padding-bottom:7px;margin-bottom:7px}
   .sheet-owner{font-size:14px}
@@ -721,6 +766,10 @@ body.turn-them .sheet.theirs .sheet-owner{color:var(--pen-red)}
   .bingo-track span{font-size:13px;padding:3px 0;letter-spacing:1px}
   .board{gap:4px}
   .cell{border-radius:2px;font-size:clamp(14px, 5vw, 22px)}
+  .cell.cut::before,
+  .cell.cut::after{height:1.15px;width:72%}
+  .strike.row,.strike.col,.strike.diag{height:1.2px}
+  .strike.col{width:1.2px}
   .sheet-foot{padding-top:6px;margin-top:7px}
   .foot-score{font-size:13px}
   .foot-score b{font-size:18px}
@@ -735,14 +784,12 @@ body.turn-them .sheet.theirs .sheet-owner{color:var(--pen-red)}
   .play-again{bottom:20px;padding:12px 22px;font-size:13px}
 }
 
-/* Small phones */
 @media (max-width: 400px){
   .turn-note{font-size:14px;padding:6px 10px}
   .cell{font-size:clamp(12px, 5.4vw, 18px)}
   .pc-copy{display:none}
 }
 
-/* Very short viewports — trim chrome, keep the board fully visible */
 @media (max-height: 680px){
   .pc-copy{display:none}
   .pc-head{margin-bottom:12px;padding-bottom:10px}
@@ -751,7 +798,7 @@ body.turn-them .sheet.theirs .sheet-owner{color:var(--pen-red)}
   .sheet-foot{padding-top:6px;margin-top:6px}
 }
 
-/* Landscape phones — sheets side by side again since width is available */
+/* Landscape phones: side-by-side again */
 @media (max-width: 900px) and (orientation: landscape) and (max-height: 520px){
   .game{
     flex-direction:row;
@@ -760,8 +807,6 @@ body.turn-them .sheet.theirs .sheet-owner{color:var(--pen-red)}
   }
   .sheet{width:min(48vw, 380px);padding:10px 10px 8px}
   .sheet.theirs{display:flex}
-  .game:not(.finished) .sheet.mine{flex:0 0 auto}
-  .game:not(.finished) .sheet.theirs{display:flex}
   .sheet-cover{display:grid}
   .bingo-track{display:none}
   .sheet-head{padding-bottom:6px;margin-bottom:6px}
