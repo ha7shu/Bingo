@@ -49,7 +49,8 @@ function makeRoom() {
     lines: [0,0],
     words: [[],[]],
     finished: false,
-    winner: null
+    winner: null,
+    event: {seq:0,n:null,by:null,gained:[0,0]}
   };
   rooms.set(code, room);
   return room;
@@ -75,11 +76,13 @@ function getCompletedWords(board, cutSet) {
   );
 }
 
-function publicState(room) {
+function publicState(room, viewer) {
   return {
     type:"state",
     room:room.code,
-    boards:room.boards,
+    // Opponent's board is never sent until the game ends (prevents cheating via devtools)
+    boards:room.boards.map((b,i)=>(room.finished||i===viewer)?b:null),
+    event:room.event,
     names:room.names,
     cut:room.cut,
     turn:room.turn,
@@ -95,8 +98,7 @@ function send(ws, payload) {
   if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(payload));
 }
 function broadcast(room) {
-  const state = publicState(room);
-  room.connected.forEach(ws => send(ws, state));
+  room.connected.forEach((ws,i) => send(ws, publicState(room, i)));
 }
 
 function error(ws, message) {
@@ -154,12 +156,14 @@ wss.on("connection", ws => {
 
       room.cut.push(n);
       const cutSet = new Set(room.cut);
+      const before = room.lines.slice();
       room.lines = room.boards.map(b => calculateLines(b, cutSet));
       room.words = room.boards.map(b => getCompletedWords(b, cutSet));
+      room.event = {seq:room.event.seq+1, n, by:player, gained:room.lines.map((l,i)=>l-before[i])};
 
-      if (room.lines[player] >= 5) {
+      if (room.lines[0] >= 5 || room.lines[1] >= 5) {
         room.finished = true;
-        room.winner = player;
+        room.winner = room.lines[player] >= 5 ? player : 1 - player;
       } else {
         room.turn = 1 - room.turn;
       }
@@ -175,6 +179,7 @@ wss.on("connection", ws => {
       room.words = [[],[]];
       room.finished = false;
       room.winner = null;
+      room.event = {seq:room.event.seq+1, n:null, by:null, gained:[0,0]};
       broadcast(room);
       return;
     }
