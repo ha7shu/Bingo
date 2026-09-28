@@ -2,8 +2,16 @@
   "use strict";
 
   /* ============================== state ============================== */
-  let ws, myPlayer = null, roomCode = "", state = null, gameShown = false;
-  let pending = null, muted = false, ac = null, rejoining = false;
+  let ws = null;
+  let myPlayer = null;
+  let roomCode = "";
+  let state = null;
+  let rejoining = false;
+
+  let pending = null;          // number awaiting mobile confirm
+  let muted = false;
+  let ac = null;
+
   let firstState = true;
   let prevLineKeys = [new Set(), new Set()];
   let freshN = null, freshT = null;
@@ -12,12 +20,11 @@
   const $ = id => document.getElementById(id);
   const letters = ["B", "I", "N", "G", "O"];
   const coarse = matchMedia("(pointer:coarse)").matches;
+  const SVG_NS = "http://www.w3.org/2000/svg";
 
   const NAME_KEY = "bingo-name";
   const MUTE_KEY = "bingo-muted";
   const SESSION_KEY = "bingo-session";
-
-  const SVG_NS = "http://www.w3.org/2000/svg";
 
   /* ============================ persistence ========================== */
   const loadSession = () => {
@@ -35,7 +42,10 @@
   try { muted = localStorage.getItem(MUTE_KEY) === "1"; } catch {}
 
   const audio = () => {
-    if (!ac) { try { ac = new (window.AudioContext || window.webkitAudioContext)(); } catch { return null; } }
+    if (!ac) {
+      try { ac = new (window.AudioContext || window.webkitAudioContext)(); }
+      catch { return null; }
+    }
     if (ac.state === "suspended") ac.resume();
     return ac;
   };
@@ -62,11 +72,7 @@
 
   const sfx = {
     tap(){ tone(A5, 0, .06, "triangle", .05); },
-    // pen scratch: two quick low thumps
-    ink(){
-      tone(180, 0, .10, "triangle", .05);
-      tone(140, .08, .14, "triangle", .045);
-    },
+    ink(){ tone(180, 0, .10, "triangle", .05); tone(140, .08, .14, "triangle", .045); },
     call(){ tone(E5, 0, .12, "sine", .08); tone(A5, .09, .22, "sine", .09); },
     line(steps){
       const seq = [C5, E5, G5, A5, C6];
@@ -87,34 +93,60 @@
   const syncMute = () => { $("mute").textContent = muted ? "🔇" : "🔊"; };
 
   /* =========================== line geometry ========================= */
+  const LINE_SEQ = [0, 1, 2, 3, 4];
+
   function computeLines(board, cutSet) {
     const out = [];
     for (let r = 0; r < 5; r++) {
-      const cells = [0,1,2,3,4].map(c => board[r * 5 + c]);
+      const cells = LINE_SEQ.map(c => board[r * 5 + c]);
       if (cells.every(n => cutSet.has(n))) out.push({ key: "r" + r, cells });
     }
     for (let c = 0; c < 5; c++) {
-      const cells = [0,1,2,3,4].map(r => board[r * 5 + c]);
+      const cells = LINE_SEQ.map(r => board[r * 5 + c]);
       if (cells.every(n => cutSet.has(n))) out.push({ key: "c" + c, cells });
     }
-    const d1 = [0,1,2,3,4].map(i => board[i * 5 + i]);
+    const d1 = LINE_SEQ.map(i => board[i * 5 + i]);
     if (d1.every(n => cutSet.has(n))) out.push({ key: "d1", cells: d1 });
-    const d2 = [0,1,2,3,4].map(i => board[i * 5 + (4 - i)]);
+    const d2 = LINE_SEQ.map(i => board[i * 5 + (4 - i)]);
     if (d2.every(n => cutSet.has(n))) out.push({ key: "d2", cells: d2 });
     return out;
   }
 
+  function lineEndpoints(key) {
+    if (key[0] === "r") {
+      const y = 10 + Number(key.slice(1)) * 20;
+      return { x1: 5, y1: y, x2: 95, y2: y };
+    }
+    if (key[0] === "c") {
+      const x = 10 + Number(key.slice(1)) * 20;
+      return { x1: x, y1: 5, x2: x, y2: 95 };
+    }
+    if (key === "d1") return { x1: 5, y1: 5, x2: 95, y2: 95 };
+    if (key === "d2") return { x1: 95, y1: 5, x2: 5, y2: 95 };
+    return null;
+  }
+
   /* ============================== picking ============================ */
-  function callNumber(n) { pending = null; syncPick(); send({ type: "call", number: n }); }
+  function callNumber(n) {
+    pending = null;
+    syncPick();
+    send({ type: "call", number: n });
+  }
+
   function pick(n) {
     pending = n;
     sfx.tap();
     renderBoard($("board1"), state.boards[myPlayer], true);
     syncPick();
   }
+
   function syncPick() {
     const bar = $("pickbar");
-    if (pending == null) { bar.classList.remove("show"); bar.innerHTML = ""; return; }
+    if (pending == null) {
+      bar.classList.remove("show");
+      bar.innerHTML = "";
+      return;
+    }
     bar.innerHTML =
       `<button class="btn" type="button" id="pkCancel">Cancel</button>
        <button class="btn primary" type="button" id="pkGo">Call ${pending}</button>`;
@@ -178,20 +210,15 @@
     ws = new WebSocket(socketURL());
 
     ws.onopen = () => {
-      const urlRoom = (new URLSearchParams(location.search).get("room") || "").toUpperCase();
-      if (urlRoom) $("code").value = urlRoom;
-
       const s = loadSession();
-      if (s && s.code && s.token && (!urlRoom || urlRoom === s.code)) {
+      if (s && s.code && s.token) {
         rejoining = true;
-        send({ type: "rejoin", code: s.code, token: s.token, name: $("name").value.trim() || s.name || "" });
-      } else if (s && s.code && s.token) {
-        $("resumeCode").textContent = s.code;
-        $("resumeChip").hidden = false;
-        $("resumeChip").onclick = () => {
-          rejoining = true;
-          send({ type: "rejoin", code: s.code, token: s.token, name: $("name").value.trim() || s.name || "" });
-        };
+        send({
+          type: "rejoin",
+          code: s.code,
+          token: s.token,
+          name: $("name").value.trim() || s.name || ""
+        });
       }
     };
 
@@ -201,13 +228,19 @@
     ws.onerror = () => toast("Connection error.");
 
     ws.onmessage = e => {
-      let m; try { m = JSON.parse(e.data); } catch { return; }
+      let m;
+      try { m = JSON.parse(e.data); }
+      catch { return; }
 
       if (m.type === "error") {
         if (rejoining) {
-          rejoining = false; clearSession(); $("resumeChip").hidden = true;
+          rejoining = false;
+          clearSession();
+          $("resumeChip").hidden = true;
           toast("That game is no longer available.");
-        } else toast(m.message);
+        } else {
+          toast(m.message);
+        }
         return;
       }
 
@@ -254,29 +287,28 @@
     const finished = state.finished;
     const myTurn = !waiting && !finished && state.turn === myPlayer;
 
-    /* turn note + desk physics */
-    const turnNote = $("turnNote");
-    const turnText = $("turnText");
+    /* turn note */
+    const note = $("turnNote");
     let noteState = "idle";
-    let text = "";
+    let noteText = "";
     if (finished) {
       noteState = "ended";
-      text = `${state.names[state.winner]} wins`;
+      noteText = `${state.names[state.winner]} wins`;
     } else if (waiting && state.started) {
       noteState = "waiting";
-      text = "Opponent disconnected — waiting to reconnect";
+      noteText = "Opponent disconnected — waiting to reconnect";
     } else if (waiting) {
       noteState = "waiting";
-      text = "Waiting for your friend…";
+      noteText = "Waiting for your friend…";
     } else if (myTurn) {
       noteState = "mine";
-      text = "Your turn — tap a number";
+      noteText = "Your turn — tap a number";
     } else {
       noteState = "theirs";
-      text = `${state.names[state.turn]} is choosing…`;
+      noteText = `${state.names[state.turn]} is choosing…`;
     }
-    turnNote.dataset.state = noteState;
-    turnText.textContent = text;
+    note.dataset.state = noteState;
+    $("turnText").textContent = noteText;
 
     document.body.classList.toggle("turn-me", myTurn);
     document.body.classList.toggle("turn-them", !waiting && !finished && !myTurn);
@@ -302,7 +334,6 @@
 
     renderBoard($("board1"), myBoard, true);
     renderBoard($("board2"), oppBoard || Array(25).fill(""), false);
-
     renderInk($("ink1"), myBoard, myLines, myPrev, state.cut);
     renderInk($("ink2"), oppBoard || Array(25).fill(""), oppLines, oppPrev, state.cut);
 
@@ -310,25 +341,22 @@
     prevLineKeys[1 - myPlayer] = new Set(oppLines.map(l => l.key));
     firstState = false;
 
-    /* reveal opponent when finished */
+    /* winner stamp + opponent reveal */
+    const sheet1 = $("sheet1");
     const sheet2 = $("sheet2");
-    const cover = $("cover2");
-    if (finished) {
-      cover.hidden = true;
-      sheet2.classList.add("revealed");
-    } else {
-      cover.hidden = false;
-      cover.classList.remove("revealing");
-      sheet2.classList.remove("revealed");
-      gameShown = false;
-      $("overlay").classList.remove("show");
-    }
+    const cover2 = $("cover2");
 
-    /* winner overlay */
-    if (finished && !gameShown) {
-      showWin();
-      gameShown = true;
-    }
+    const iWon = finished && state.winner === myPlayer;
+    const theyWon = finished && state.winner !== myPlayer;
+
+    sheet1.classList.toggle("winner", iWon);
+    sheet2.classList.toggle("winner", theyWon);
+    cover2.hidden = finished;
+
+    /* play again button */
+    const btn = $("playAgain");
+    btn.hidden = !finished;
+    btn.classList.toggle("show", finished);
 
     /* a11y + tab title */
     if (myTurn && lastTurnAnnounced !== "me") { announce("Your turn"); lastTurnAnnounced = "me"; }
@@ -408,14 +436,12 @@
       present.add(String(n));
       if (cutsG.querySelector(`[data-n="${n}"]`)) return;
 
-      const col = i % 5, row = Math.floor(i / 5);
-      const cx = 10 + col * 20;
-      const cy = 10 + row * 20;
-      const h = 6.5;
+      const cx = 10 + (i % 5) * 20;
+      const cy = 10 + Math.floor(i / 5) * 20;
+      const h = 4;   // half-width of the cross (a real pen mark, not a slab)
 
       const g = document.createElementNS(SVG_NS, "g");
       g.dataset.n = n;
-      // Only animate when this is the freshly-called number.
       if (n === freshN) g.classList.add("animating");
 
       const l1 = document.createElementNS(SVG_NS, "line");
@@ -426,7 +452,7 @@
       l2.setAttribute("x1", cx + h); l2.setAttribute("y1", cy - h);
       l2.setAttribute("x2", cx - h); l2.setAttribute("y2", cy + h);
 
-      g.appendChild(l1); g.appendChild(l2);
+      g.append(l1, l2);
       cutsG.appendChild(g);
     });
     [...cutsG.children].forEach(g => {
@@ -437,33 +463,18 @@
     const lineKeys = new Set(lines.map(l => l.key));
     lines.forEach(l => {
       if (linesG.querySelector(`[data-line="${l.key}"]`)) return;
-      const geom = lineGeometry(l.key);
+      const geom = lineEndpoints(l.key);
       if (!geom) return;
       const el = document.createElementNS(SVG_NS, "line");
       el.setAttribute("x1", geom.x1); el.setAttribute("y1", geom.y1);
       el.setAttribute("x2", geom.x2); el.setAttribute("y2", geom.y2);
       el.dataset.line = l.key;
-      el.classList.add("strike");
       if (!prevKeys.has(l.key)) el.classList.add("new");
       linesG.appendChild(el);
     });
     [...linesG.children].forEach(el => {
       if (!lineKeys.has(el.dataset.line)) el.remove();
     });
-  }
-
-  function lineGeometry(key) {
-    if (key[0] === "r") {
-      const y = 10 + Number(key.slice(1)) * 20;
-      return { x1: 5, y1: y, x2: 95, y2: y };
-    }
-    if (key[0] === "c") {
-      const x = 10 + Number(key.slice(1)) * 20;
-      return { x1: x, y1: 5, x2: x, y2: 95 };
-    }
-    if (key === "d1") return { x1: 5, y1: 5, x2: 95, y2: 95 };
-    if (key === "d2") return { x1: 95, y1: 5, x2: 5, y2: 95 };
-    return null;
   }
 
   function handleArrowKeys(e, el) {
@@ -482,23 +493,17 @@
   }
 
   /* ============================== win ================================ */
-  function showWin() {
+  function celebrate() {
     const me = state.winner === myPlayer;
-    $("winner").textContent = me ? "You win" : `${state.names[state.winner]} wins`;
-    $("winmsg").textContent = me
-      ? "First to five lines. Your sheet is signed."
-      : "Their sheet got there first. Both are open now.";
     me ? sfx.win() : sfx.lose();
     buzz(me ? [80, 50, 80, 50, 200] : [200]);
-    confetti(me ? .7 : .4);
-    $("overlay").classList.add("show");
+    if (me) confetti();
   }
 
-  function confetti(p = .5) {
+  function confetti() {
     document.querySelectorAll(".confetti").forEach(x => x.remove());
     const cols = ["#c4342a", "#2f5ba4", "#4e7a52", "#f2c94c"];
-    const n = Math.round(26 * p);
-    for (let i = 0; i < n; i++) {
+    for (let i = 0; i < 20; i++) {
       const x = document.createElement("div");
       x.className = "confetti";
       x.style.cssText =
@@ -515,7 +520,30 @@
     }
   }
 
-  /* ============================== lobby ============================== */
+  /* ============================== tabs / url ========================= */
+  function switchTab(tab) {
+    $("tabs").dataset.active = tab;
+    document.querySelectorAll(".tab").forEach(b =>
+      b.classList.toggle("active", b.dataset.tab === tab)
+    );
+    $("pane-create").classList.toggle("active", tab === "create");
+    $("pane-join").classList.toggle("active", tab === "join");
+  }
+
+  /* Invite link handling: pre-fill the code and land on the Join tab
+     unless we already have a session for this room (then we just resume). */
+  function initFromUrl() {
+    const urlRoom = (new URLSearchParams(location.search).get("room") || "").toUpperCase();
+    if (!urlRoom) return;
+    $("code").value = urlRoom;
+    const s = loadSession();
+    if (!s || s.code !== urlRoom) {
+      switchTab("join");
+      setTimeout(() => $("code").focus(), 120);
+    }
+  }
+
+  /* ============================== wiring ============================= */
   try { const s = localStorage.getItem(NAME_KEY); if (s) $("name").value = s; } catch {}
   $("name").addEventListener("input", e => {
     try { localStorage.setItem(NAME_KEY, e.target.value); } catch {}
@@ -524,13 +552,9 @@
   $("tabs").addEventListener("click", e => {
     const btn = e.target.closest(".tab");
     if (!btn) return;
-    const tab = btn.dataset.tab;
-    $("tabs").dataset.active = tab;
-    document.querySelectorAll(".tab").forEach(b => b.classList.toggle("active", b === btn));
-    $("pane-create").classList.toggle("active", tab === "create");
-    $("pane-join").classList.toggle("active", tab === "join");
+    switchTab(btn.dataset.tab);
     sfx.tap();
-    if (tab === "join") setTimeout(() => $("code").focus(), 60);
+    if (btn.dataset.tab === "join") setTimeout(() => $("code").focus(), 60);
   });
 
   $("create").onclick = () => {
@@ -538,6 +562,7 @@
     if (!name) return toast("Enter your name first.");
     send({ type: "create", name });
   };
+
   $("join").onclick = () => {
     const name = $("name").value.trim();
     const code = $("code").value.trim().toUpperCase();
@@ -550,25 +575,31 @@
     try { await navigator.clipboard.writeText(`Join my BINGO game: ${inviteUrl()}`); toast("Invite link copied!"); }
     catch { toast(inviteUrl()); }
   };
+
   $("nativeShare").onclick = async () => {
     if (navigator.share) {
-      try { await navigator.share({ title: "Join my BINGO game", text: `Join my BINGO game — room ${roomCode}`, url: inviteUrl() }); } catch {}
+      try { await navigator.share({
+        title: "Join my BINGO game",
+        text: `Join my BINGO game — room ${roomCode}`,
+        url: inviteUrl()
+      }); } catch {}
     } else {
-      try { await navigator.clipboard.writeText(inviteUrl()); toast("Invite copied!"); } catch { toast(inviteUrl()); }
+      try { await navigator.clipboard.writeText(inviteUrl()); toast("Invite copied!"); }
+      catch { toast(inviteUrl()); }
     }
   };
+
   $("roomTag").onclick = async () => {
     if (!roomCode) return;
     try { await navigator.clipboard.writeText(`Join my BINGO game: ${inviteUrl()}`); toast("Invite copied!"); }
     catch { toast(inviteUrl()); }
   };
 
-  $("again").onclick = () => send({ type: "restart" });
-  $("viewBoards").onclick = () => $("overlay").classList.remove("show");
+  $("playAgain").onclick = () => send({ type: "restart" });
 
   $("leave").onclick = () => {
     clearSession();
-    try { ws.close(); } catch {}
+    try { ws && ws.close(); } catch {}
     location.href = location.pathname;
   };
 
@@ -593,6 +624,18 @@
   });
 
   document.addEventListener("pointerdown", audio, { once: true });
+
+  /* Fire the win chime + confetti exactly once per finish. */
+  let lastFinished = false;
+  const origRender = render;
+  render = function () {
+    const wasFinished = lastFinished;
+    origRender();
+    lastFinished = !!(state && state.finished);
+    if (lastFinished && !wasFinished) celebrate();
+  };
+
   syncMute();
+  initFromUrl();
   connect();
 })();

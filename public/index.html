@@ -27,7 +27,7 @@
     </div>
 
     <div class="tb-right">
-      <button id="roomTag" class="room-tag" hidden type="button" title="Click to copy invite">
+      <button id="roomTag" class="room-tag" hidden type="button" title="Click to copy invite link">
         <span class="rt-label">room</span>
         <span class="rt-code" id="roomCode">------</span>
       </button>
@@ -114,6 +114,16 @@
             <g class="ink-cuts"></g>
             <g class="ink-lines"></g>
           </svg>
+          <div class="stamp-win" aria-hidden="true">
+            <svg viewBox="0 0 200 200">
+              <circle cx="100" cy="100" r="92" fill="none" stroke="currentColor" stroke-width="5"/>
+              <circle cx="100" cy="100" r="82" fill="none" stroke="currentColor" stroke-width="1.5"/>
+              <text x="100" y="94" text-anchor="middle" font-family="Fraunces, Georgia, serif"
+                    font-size="42" font-weight="900" fill="currentColor" letter-spacing="1">BINGO</text>
+              <text x="100" y="126" text-anchor="middle" font-family="Inter, sans-serif"
+                    font-size="12" font-weight="600" fill="currentColor" letter-spacing="6">WINNER</text>
+            </svg>
+          </div>
         </div>
 
         <footer class="sheet-foot">
@@ -138,6 +148,16 @@
             <g class="ink-cuts"></g>
             <g class="ink-lines"></g>
           </svg>
+          <div class="stamp-win" aria-hidden="true">
+            <svg viewBox="0 0 200 200">
+              <circle cx="100" cy="100" r="92" fill="none" stroke="currentColor" stroke-width="5"/>
+              <circle cx="100" cy="100" r="82" fill="none" stroke="currentColor" stroke-width="1.5"/>
+              <text x="100" y="94" text-anchor="middle" font-family="Fraunces, Georgia, serif"
+                    font-size="42" font-weight="900" fill="currentColor" letter-spacing="1">BINGO</text>
+              <text x="100" y="126" text-anchor="middle" font-family="Inter, sans-serif"
+                    font-size="12" font-weight="600" fill="currentColor" letter-spacing="6">WINNER</text>
+            </svg>
+          </div>
           <div class="sheet-cover" id="cover2">
             <div class="cover-inner">
               <span class="cover-note">Hidden</span>
@@ -154,31 +174,10 @@
     </section>
   </main>
 
-  <!-- ============ OVERLAYS ============ -->
+  <!-- ============ FLOATING UI ============ -->
   <div class="pickbar" id="pickbar"></div>
+  <button class="play-again" id="playAgain" type="button" hidden>Play again</button>
   <div class="toast" id="toast" role="alert"></div>
-
-  <div class="overlay" id="overlay" role="dialog" aria-modal="true">
-    <div class="result-card">
-      <div class="stamp" aria-hidden="true">
-        <svg viewBox="0 0 200 200">
-          <circle cx="100" cy="100" r="92" fill="none" stroke="currentColor" stroke-width="5"/>
-          <circle cx="100" cy="100" r="82" fill="none" stroke="currentColor" stroke-width="1.5"/>
-          <text x="100" y="94" text-anchor="middle" font-family="Fraunces, Georgia, serif"
-                font-size="44" font-weight="900" fill="currentColor" letter-spacing="1">BINGO</text>
-          <text x="100" y="126" text-anchor="middle" font-family="Inter, sans-serif"
-                font-size="13" font-weight="600" fill="currentColor" letter-spacing="6">WINNER</text>
-        </svg>
-      </div>
-      <h2 id="winner">Player 1 wins</h2>
-      <p id="winmsg"></p>
-      <div class="result-actions">
-        <button id="viewBoards" class="btn" type="button">View sheets</button>
-        <button id="again" class="btn primary" type="button">Play again</button>
-      </div>
-    </div>
-  </div>
-
   <div class="live" id="live" role="status" aria-live="polite"></div>
 </div>
 
