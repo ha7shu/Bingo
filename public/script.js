@@ -74,84 +74,106 @@
   }
 
   /* ------------------------------------------------------------------
-     Pencil sound.
+     Pencil on paper — friction model.
 
-     One continuous stroke — filtered white noise with three overlapping
-     sine waves modulating its amplitude. Those three phases (at ~22, ~51
-     and ~97 cycles across the stroke) create the irregular catch-and-slide
-     quality of graphite on paper fibre, without the discrete clicks that
-     scattered noise grains produce.
+     Real graphite on paper is a stick-slip process: the tip catches on a
+     paper fibre, builds tension, then releases. That manifests as a short
+     burst of broadband noise whose brightness drifts downward as the tip
+     drags. We model that directly:
 
-     Tuned warm: highpass at 500Hz cuts desk rumble, a soft presence peak
-     at 1.6kHz gives the graphite body, and a 4.5kHz lowpass keeps it from
-     sounding digital.
+       source  →  white noise buffer, amplitude-modulated with an irregular
+                  envelope built from three low-frequency sine waves
+       bandpass →  centre starts around 2.6kHz, drops to ~1.6kHz over the
+                  stroke (the "drag-down" of graphite)
+       highpass →  cuts desk rumble
+       lowpass  →  tames the very top end so it doesn't read as hiss
+       gain     →  slow attack (25ms), gentle decay over 300-450ms
+
+     Duration is randomised 0.28–0.42s — long enough to sound like a stroke,
+     short enough to fire once per tap without overlapping the next.
      ------------------------------------------------------------------ */
   function pencil() {
     const a = audio(); if (!a || muted) return;
     const t = a.currentTime;
-    const dur = 0.10 + Math.random() * 0.035;
+
+    const dur = 0.28 + Math.random() * 0.14;
     const frames = Math.max(1, Math.floor(a.sampleRate * dur));
     const buf = a.createBuffer(1, frames, a.sampleRate);
     const d = buf.getChannelData(0);
 
-    // Random phases so the wobble never repeats identically.
-    const m1 = Math.random() * Math.PI * 2;
-    const m2 = Math.random() * Math.PI * 2;
-    const m3 = Math.random() * Math.PI * 2;
-    const r1 = 20 + Math.random() * 6;
-    const r2 = 47 + Math.random() * 10;
-    const r3 = 90 + Math.random() * 20;
+    // Random phases so the texture never repeats.
+    const p1 = Math.random() * Math.PI * 2;
+    const p2 = Math.random() * Math.PI * 2;
+    const p3 = Math.random() * Math.PI * 2;
+    const p4 = Math.random() * Math.PI * 2;
+
+    // The three modulation rates are deliberately non-harmonic — that's what
+    // makes the texture feel organic instead of like a tremolo.
+    const r1 = 30 + Math.random() * 12;
+    const r2 = 71 + Math.random() * 18;
+    const r3 = 137 + Math.random() * 30;
+    const r4 = 9 + Math.random() * 4;
 
     for (let i = 0; i < frames; i++) {
       const p = i / frames;
-      // Sharp attack, gentle decay — a quick mark, not a slow rub.
-      const env = Math.min(1, p * 12) * Math.pow(1 - p, 1.4);
 
-      // Texture — the "catching" of pencil on paper.
+      // Slow attack (0–8%), long taper to the end. No click at the start.
+      const env = p < 0.08
+        ? p / 0.08
+        : Math.pow(1 - (p - 0.08) / 0.92, 1.15);
+
+      // The catch-and-slide texture.
       const wobble =
         0.55 +
-        0.20 * Math.sin(p * r1 + m1) +
-        0.15 * Math.sin(p * r2 + m2) +
-        0.10 * Math.sin(p * r3 + m3);
+        0.18 * Math.sin(p * r1 + p1) +
+        0.13 * Math.sin(p * r2 + p2) +
+        0.09 * Math.sin(p * r3 + p3) +
+        0.05 * Math.sin(p * r4 + p4);
 
       d[i] = (Math.random() * 2 - 1) * env * wobble;
     }
 
-    // Soft clip — a natural ceiling, not a hard limit.
+    // Gentle soft-clip so transient noise peaks don't crack.
     for (let i = 0; i < frames; i++) {
-      d[i] = Math.tanh(d[i] * 1.15) * 0.75;
+      d[i] = Math.tanh(d[i] * 1.1) * 0.7;
     }
 
     const src = a.createBufferSource();
     src.buffer = buf;
 
+    // Bandpass whose centre drifts downward — the "drag" of graphite.
+    const bp = a.createBiquadFilter();
+    bp.type = "bandpass";
+    bp.Q.value = 1.4;
+    const bpStart = 2600 + Math.random() * 400;
+    const bpEnd = 1400 + Math.random() * 300;
+    bp.frequency.setValueAtTime(bpStart, t);
+    bp.frequency.exponentialRampToValueAtTime(bpEnd, t + dur);
+
     const hp = a.createBiquadFilter();
     hp.type = "highpass";
-    hp.frequency.value = 500;
+    hp.frequency.value = 480;
     hp.Q.value = 0.6;
-
-    const peak = a.createBiquadFilter();
-    peak.type = "peaking";
-    peak.frequency.value = 1600 + Math.random() * 300;
-    peak.Q.value = 1.0;
-    peak.gain.value = 3;
 
     const lp = a.createBiquadFilter();
     lp.type = "lowpass";
-    lp.frequency.value = 4500;
-    lp.Q.value = 0.7;
+    lp.frequency.value = 5200;
+    lp.Q.value = 0.5;
 
-    const gain = a.createGain();
-    gain.gain.value = 0.38;
+    const g = a.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    // 25ms attack, then a slow taper that hands off to the buffer envelope.
+    g.gain.exponentialRampToValueAtTime(0.42, t + 0.025);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
 
     src.connect(hp);
-    hp.connect(peak);
-    peak.connect(lp);
-    lp.connect(gain);
-    gain.connect(a.destination);
+    hp.connect(bp);
+    bp.connect(lp);
+    lp.connect(g);
+    g.connect(a.destination);
 
     src.start(t);
-    src.stop(t + dur + 0.02);
+    src.stop(t + dur + 0.03);
   }
 
   const C4 = 261.63, D4 = 293.66, E4 = 329.63, G4 = 392, A4 = 440;
@@ -467,7 +489,6 @@
     $("lobby").hidden = true;
     $("game").hidden = false;
 
-    // Server confirmed the optimistic cut — release the lock.
     if (pendingN != null && state.cut.includes(pendingN)) pendingN = null;
 
     const waiting = !(state.playersConnected[0] && state.playersConnected[1]);
@@ -529,10 +550,6 @@
     const oppBoard = state.boards[1 - myPlayer];
     const serverCut = new Set(state.cut);
 
-    // Optimistic cut-set for OUR board only — as soon as we tap, any line
-    // this call would complete is drawn locally, without waiting for the
-    // server round-trip. The server echo clears pendingN and the local set
-    // becomes identical to the confirmed one.
     const myCut = pendingN != null && !serverCut.has(pendingN)
       ? new Set([...state.cut, pendingN])
       : serverCut;
@@ -543,7 +560,7 @@
     const myPrev = firstState ? new Set(myLines.map(l => l.key)) : prevLineKeys[myPlayer];
     const oppPrev = firstState ? new Set(oppLines.map(l => l.key)) : prevLineKeys[1 - myPlayer];
 
-    renderBoard($("board1"), myBoard, true, pendingN != null ? new Set([...serverCut, pendingN]) : serverCut);
+    renderBoard($("board1"), myBoard, true, myCut);
     renderBoard($("board2"), oppBoard || Array(25).fill(""), false, serverCut);
     renderStrikes($("strikes1"), myLines, myPrev);
     renderStrikes($("strikes2"), oppLines, oppPrev);
@@ -633,8 +650,6 @@
         if (!myTurn || isCut || pendingN != null) return;
         sfx.scratch();
         pendingN = n;
-        // Immediate visual: show the cut AND any line it completes right
-        // away. The server round-trip just confirms it.
         render();
         send({ type: "call", number: n });
       };
@@ -739,13 +754,23 @@
       const availH = cellByH - pT - pB - chrome;
       const availW = cellByW - pL - pR;
       const size = Math.max(100, Math.floor(Math.min(availH, availW)));
-      wrap.style.width = size + "px";
-      wrap.style.height = size + "px";
+      // Skip if unchanged — avoids a forced reflow on every render.
+      const px = size + "px";
+      if (wrap.style.width !== px) {
+        wrap.style.width = px;
+        wrap.style.height = px;
+      }
     });
   }
 
-  window.addEventListener("resize", scheduleBoardFit);
-  window.addEventListener("orientationchange", scheduleBoardFit);
+  /* Debounce resize so a window drag doesn't thrash the layout. */
+  let resizeTimer = null;
+  function onResize() {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(scheduleBoardFit, 80);
+  }
+  window.addEventListener("resize", onResize);
+  window.addEventListener("orientationchange", onResize);
 
   /* ============================== win ================================ */
   function celebrate() {

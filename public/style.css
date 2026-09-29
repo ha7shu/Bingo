@@ -807,19 +807,21 @@ body.turn-them .sheet.theirs .sheet-owner {
   gap: 5px;
 }
 
-.cell {
-  position: relative;
-  padding: 0;
-  border: 1px solid var(--ink-4);
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--ink);
-  font-family: var(--serif);
-  font-weight: 600;
-  font-size: clamp(15px, 2.1vw, 24px);
-  font-variant-numeric: tabular-nums;
-  cursor: pointer;
-  transition: background .14s ease, border-color .14s ease;
+.cell{
+  position:relative;
+  padding:0;
+  border:1px solid var(--ink-4);
+  border-radius:var(--radius-sm);
+  background:transparent;
+  color:var(--ink);
+  font-family:var(--serif);
+  font-weight:600;
+  font-size:clamp(15px,2.1vw,24px);
+  font-variant-numeric:tabular-nums;
+  cursor:pointer;
+  transition:background .14s ease, border-color .14s ease;
+  will-change:background, border-color;
+  contain:layout style paint;
 }
 
 .cell .num {
