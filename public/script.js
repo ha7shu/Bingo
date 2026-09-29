@@ -16,7 +16,11 @@
   let freshN = null, freshT = null;
   let lastTurnAnnounced = null;
   let pendingN = null;
-  let reactCooldownUntil = 0;
+
+  let chatOpen = false;
+  let unread = 0;
+  let renderedChatCount = 0;
+  let chatCooldownUntil = 0;
 
   const $ = id => document.getElementById(id);
   const letters = ["B", "I", "N", "G", "O"];
@@ -66,88 +70,104 @@
     o.start(t); o.stop(t + dur + .08);
   }
 
-  /* Pencil on paper — three layers:
-     1. Friction: filtered white noise with a fibrous amplitude texture
-     2. Drag: a triangle wave dropping ~280→110Hz in 50ms (graphite catching)
-     3. Click: a 5ms transient for the tip touching down
-     Result: a short, dry "tk-shh" that reads as graphite on paper. */
-  function pencil() {
-    const a = audio(); if (!a || muted) return;
-    const t = a.currentTime;
-    const dur = 0.12 + Math.random() * 0.04;
-    const frames = Math.max(1, Math.floor(a.sampleRate * dur));
+  /* ------------------------------------------------------------------
+     PENCIL SOUND — granular synthesis
 
-    /* --- Layer 1: friction --- */
+     A real pencil on paper is not a smooth noise bed; it's thousands of
+     tiny collisions between graphite and paper fibres. That's why pure
+     filtered noise always sounds like static. Instead, we generate a
+     buffer that is built from many short noise grains scattered across
+     the stroke, each with its own envelope. The result has the dry,
+     uneven texture of a real mark.
+     ------------------------------------------------------------------ */
+
+  // One pencil stroke, offset by `delay` seconds in the future.
+  function pencilStroke(delay = 0) {
+    const a = audio(); if (!a || muted) return;
+    const t = a.currentTime + delay;
+    const dur = 0.10 + Math.random() * 0.045;
+    const frames = Math.max(1, Math.floor(a.sampleRate * dur));
     const buf = a.createBuffer(1, frames, a.sampleRate);
     const d = buf.getChannelData(0);
+
+    // Base noise bed with a sharp attack and quick decay — this is the
+    // continuous hiss of the pencil sliding, not the individual grains.
     for (let i = 0; i < frames; i++) {
-      const white = Math.random() * 2 - 1;
       const p = i / frames;
-      const decay = Math.pow(1 - p, 1.5);
-      // Two overlapping sines give an irregular "paper fibre" texture.
-      const texture =
-        0.62
-        + 0.24 * Math.sin(p * Math.PI * 19 + Math.random() * 0.3)
-        + 0.14 * Math.sin(p * Math.PI * 41 + Math.random() * 0.5);
-      d[i] = white * decay * texture;
+      const env = p < 0.04
+        ? p / 0.04
+        : Math.pow(1 - (p - 0.04) / 0.96, 1.7);
+      d[i] = (Math.random() * 2 - 1) * env * 0.35;
     }
+
+    // Grains — short noise bursts scattered along the stroke. This is what
+    // separates "pencil on paper" from "white noise played through a filter."
+    const grains = 18 + Math.floor(Math.random() * 18);
+    for (let g = 0; g < grains; g++) {
+      const at = Math.floor(Math.random() * frames * 0.88);
+      const len = 6 + Math.floor(Math.random() * 22);
+      const amp = 0.25 + Math.random() * 0.55;
+      // Each grain has its own character — some catch hard, some light.
+      const bright = 0.7 + Math.random() * 0.6;
+      for (let i = 0; i < len && at + i < frames; i++) {
+        const gp = i / len;
+        const gEnv = Math.pow(1 - gp, 2.4);
+        d[at + i] += (Math.random() * 2 - 1) * gEnv * amp * bright;
+      }
+    }
+
+    // Gentle soft-clip so loud grains don't crack.
+    for (let i = 0; i < frames; i++) {
+      d[i] = Math.tanh(d[i] * 1.4) * 0.85;
+    }
+
     const src = a.createBufferSource();
     src.buffer = buf;
 
-    const bp = a.createBiquadFilter();
-    bp.type = "bandpass";
-    bp.frequency.value = 2600 + Math.random() * 500;
-    bp.Q.value = 1.1;
-
+    // Character shaping:
+    // - highpass at 800Hz cuts desk rumble
+    // - bandpass at 2.4kHz gives the "graphite" body
+    // - lowpass at 6kHz tames the digital hash
+    // - a subtle peak at 3.2kHz adds the crisp "shh"
     const hp = a.createBiquadFilter();
     hp.type = "highpass";
-    hp.frequency.value = 1200;
+    hp.frequency.value = 800;
+    hp.Q.value = 0.6;
 
-    const g = a.createGain();
-    g.gain.value = 0.085;
+    const bp = a.createBiquadFilter();
+    bp.type = "bandpass";
+    bp.frequency.value = 2400 + Math.random() * 500;
+    bp.Q.value = 0.65;
 
-    src.connect(bp); bp.connect(hp); hp.connect(g); g.connect(a.destination);
-    src.start(t); src.stop(t + dur + 0.02);
+    const lp = a.createBiquadFilter();
+    lp.type = "lowpass";
+    lp.frequency.value = 6200;
+    lp.Q.value = 0.7;
 
-    /* --- Layer 2: drag (the graphite pitch drop) --- */
-    const drag = a.createOscillator();
-    drag.type = "triangle";
-    const f0 = 260 + Math.random() * 60;
-    drag.frequency.setValueAtTime(f0, t);
-    drag.frequency.exponentialRampToValueAtTime(f0 * 0.38, t + 0.05);
+    const peak = a.createBiquadFilter();
+    peak.type = "peaking";
+    peak.frequency.value = 3200 + Math.random() * 400;
+    peak.Q.value = 1.1;
+    peak.gain.value = 4.5;
 
-    const dragF = a.createBiquadFilter();
-    dragF.type = "bandpass";
-    dragF.frequency.value = 420;
-    dragF.Q.value = 1.8;
+    const gain = a.createGain();
+    gain.gain.value = 0.32;
 
-    const dragG = a.createGain();
-    dragG.gain.setValueAtTime(0.0001, t);
-    dragG.gain.linearRampToValueAtTime(0.032, t + 0.006);
-    dragG.gain.exponentialRampToValueAtTime(0.0001, t + 0.07);
+    src.connect(hp);
+    hp.connect(bp);
+    bp.connect(lp);
+    lp.connect(peak);
+    peak.connect(gain);
+    gain.connect(a.destination);
 
-    drag.connect(dragF); dragF.connect(dragG); dragG.connect(a.destination);
-    drag.start(t); drag.stop(t + 0.08);
+    src.start(t);
+    src.stop(t + dur + 0.02);
+  }
 
-    /* --- Layer 3: the tip touching down --- */
-    const clickLen = Math.max(1, Math.floor(a.sampleRate * 0.005));
-    const clickBuf = a.createBuffer(1, clickLen, a.sampleRate);
-    const cd = clickBuf.getChannelData(0);
-    for (let i = 0; i < clickLen; i++) {
-      cd[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / clickLen, 5);
-    }
-    const click = a.createBufferSource();
-    click.buffer = clickBuf;
-
-    const clickF = a.createBiquadFilter();
-    clickF.type = "highpass";
-    clickF.frequency.value = 2500;
-
-    const clickG = a.createGain();
-    clickG.gain.value = 0.04;
-
-    click.connect(clickF); clickF.connect(clickG); clickG.connect(a.destination);
-    click.start(t);
+  // A full X = two strokes. Matches the visual: crossA at 0, crossB at .13s.
+  function pencil() {
+    pencilStroke(0);
+    pencilStroke(0.12 + Math.random() * 0.03);
   }
 
   const C4 = 261.63, D4 = 293.66, E4 = 329.63, G4 = 392, A4 = 440;
@@ -163,8 +183,8 @@
     },
     oppLine(){ tone(G4, 0, .2, "sine", .07); tone(D4, .13, .28, "sine", .07); },
     turn(){ tone(E5, 0, .28, "sine", .09); tone(A4, .04, .34, "sine", .05); },
-    receive(){ tone(1318.5, 0, .10, "sine", .06); tone(1760, .07, .14, "sine", .05); },
-    send(){ tone(880, 0, .06, "triangle", .05); },
+    chatIn(){ tone(1318.5, 0, .10, "sine", .05); tone(1760, .07, .14, "sine", .04); },
+    chatOut(){ tone(880, 0, .07, "triangle", .04); },
     win(){
       [C5, E5, G5, C6].forEach((f, i) => tone(f, i * .13, .55, "sine", .1));
       tone(A5, .55, 1.1, "sine", .09);
@@ -238,53 +258,115 @@
     }
   }
 
-  /* ============================ reactions ============================ */
-  function sendReaction(text) {
-    if (!state || !text) return;
-    const now = Date.now();
-    if (now < reactCooldownUntil) return;
-    reactCooldownUntil = now + 800;
-    send({ type: "react", text: String(text).slice(0, 40) });
-    sfx.send();
+  /* ============================== chat =============================== */
+  function setChatOpen(open) {
+    chatOpen = open;
+    const panel = $("chatPanel");
+    const toggle = $("chatToggle");
+    if (!panel || !toggle) return;
+    panel.hidden = !open;
+    panel.classList.toggle("open", open);
+    toggle.setAttribute("aria-expanded", open ? "true" : "false");
+    if (open) {
+      unread = 0;
+      renderBadge();
+      setTimeout(() => $("chatInput")?.focus(), 80);
+      scrollChatToBottom();
+    }
   }
 
-  function showReaction(from, text) {
+  function renderBadge() {
+    const b = $("chatBadge");
+    if (!b) return;
+    if (unread > 0 && !chatOpen) {
+      b.textContent = unread > 9 ? "9+" : String(unread);
+      b.hidden = false;
+    } else {
+      b.hidden = true;
+    }
+  }
+
+  function scrollChatToBottom() {
+    const log = $("chatLog");
+    if (log) log.scrollTop = log.scrollHeight;
+  }
+
+  function appendChatMessage(from, text, ts, animate) {
+    const log = $("chatLog");
+    if (!log) return;
+
     const mine = from === myPlayer;
-    const stack = $(mine ? "reactStackR" : "reactStackL");
-    if (!stack) return;
+    const wrap = document.createElement("div");
+    wrap.className = "chat-msg " + (mine ? "mine" : "theirs");
 
-    const b = document.createElement("div");
-    b.className = "react-bubble " + (mine ? "mine" : "theirs");
-    if (text.length > 3) b.classList.add("custom");
-    b.textContent = text;
-    stack.appendChild(b);
+    const bubble = document.createElement("div");
+    bubble.className = "chat-bubble";
+    // Emoji-only messages render large.
+    const isEmoji = text.length <= 3 && /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u.test(text);
+    if (isEmoji) bubble.classList.add("emoji");
+    bubble.textContent = text;
 
-    b.addEventListener("animationend", () => b.remove());
-    // Safety net: if the animation is skipped (reduced motion), still clean up.
-    setTimeout(() => { if (b.parentNode) b.remove(); }, 3200);
+    if (!isEmoji) {
+      const sender = document.createElement("span");
+      sender.className = "chat-sender";
+      sender.textContent = mine ? "You" : (state?.names[1 - myPlayer] || "Them");
+      wrap.appendChild(sender);
+    }
+    wrap.appendChild(bubble);
+    log.appendChild(wrap);
+
+    // Trim old messages if the DOM gets long — history lives on the server.
+    while (log.children.length > 200) log.removeChild(log.firstChild);
+
+    if (animate) scrollChatToBottom();
   }
 
-  function wireReactBar() {
-    const bar = $("reactBar");
-    const input = $("reactInput");
-    if (!bar || !input) return;
+  function renderFullChat(chat) {
+    const log = $("chatLog");
+    if (!log) return;
+    log.innerHTML = "";
+    (chat || []).forEach(m => appendChatMessage(m.from, m.text, m.ts, false));
+    scrollChatToBottom();
+    renderedChatCount = (chat || []).length;
+  }
 
-    bar.querySelectorAll(".react-emoji").forEach(btn => {
-      btn.addEventListener("click", () => sendReaction(btn.dataset.text || btn.textContent));
+  function sendChat(text) {
+    const v = String(text || "").trim();
+    if (!v) return;
+    const now = Date.now();
+    if (now < chatCooldownUntil) return;
+    chatCooldownUntil = now + 500;
+    send({ type: "chat", text: v.slice(0, 80) });
+    sfx.chatOut();
+  }
+
+  function wireChat() {
+    const toggle = $("chatToggle");
+    const close = $("chatClose");
+    const form = $("chatForm");
+    const input = $("chatInput");
+    const quick = $("chatQuick");
+
+    toggle?.addEventListener("click", () => setChatOpen(!chatOpen));
+    close?.addEventListener("click", () => setChatOpen(false));
+
+    form?.addEventListener("submit", e => {
+      e.preventDefault();
+      const v = input.value.trim();
+      if (!v) return;
+      sendChat(v);
+      input.value = "";
     });
 
-    input.addEventListener("keydown", e => {
-      if (e.key === "Enter") {
-        const v = input.value.trim();
-        if (v) {
-          sendReaction(v);
-          input.value = "";
-          input.blur();
-        }
-      } else if (e.key === "Escape") {
-        input.value = "";
-        input.blur();
-      }
+    quick?.querySelectorAll("button").forEach(btn => {
+      btn.addEventListener("click", () => {
+        sendChat(btn.dataset.text || btn.textContent);
+      });
+    });
+
+    // Escape closes.
+    document.addEventListener("keydown", e => {
+      if (e.key === "Escape" && chatOpen) setChatOpen(false);
     });
   }
 
@@ -335,9 +417,13 @@
         return;
       }
 
-      if (m.type === "reaction") {
-        showReaction(m.from, m.text);
-        if (m.from !== myPlayer) sfx.receive();
+      if (m.type === "chat") {
+        appendChatMessage(m.from, m.text, m.ts, true);
+        renderedChatCount++;
+        if (m.from !== myPlayer) {
+          if (!chatOpen) { unread++; renderBadge(); }
+          sfx.chatIn();
+        }
         return;
       }
 
@@ -364,6 +450,14 @@
         state = m;
         trackFresh(prev);
         render();
+
+        // Full sync on first state or after reconnect. For subsequent states,
+        // we only append — the server also pushes chat events in real-time.
+        const serverChat = state.chat || [];
+        if (serverChat.length !== renderedChatCount) {
+          renderFullChat(serverChat);
+        }
+
         handleEvents(prev);
       }
     };
@@ -702,7 +796,7 @@
     const btn = e.target.closest(".tab");
     if (!btn) return;
     switchTab(btn.dataset.tab);
-    sfx.send();
+    sfx.chatOut();
     if (btn.dataset.tab === "join") setTimeout(() => $("code").focus(), 60);
   });
 
@@ -762,7 +856,7 @@
     muted = !muted;
     try { localStorage.setItem(MUTE_KEY, muted ? "1" : "0"); } catch {}
     syncMute();
-    if (!muted) { audio(); sfx.send(); }
+    if (!muted) { audio(); sfx.chatOut(); }
   };
 
   document.addEventListener("visibilitychange", () => {
@@ -786,6 +880,6 @@
 
   syncMute();
   initFromUrl();
-  wireReactBar();
+  wireChat();
   connect();
 })();

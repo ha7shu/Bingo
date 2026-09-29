@@ -10,16 +10,18 @@ app.use(express.static(path.join(__dirname, "public")));
 app.get("/healthz", (_req, res) => res.json({ ok: true }));
 
 const server = http.createServer(app);
-const wss = new WebSocket.Server({ server, path: "/ws", maxPayload: 1024 });
+const wss = new WebSocket.Server({ server, path: "/ws", maxPayload: 2048 });
 const rooms = new Map();
 
 const PORT = process.env.PORT || 10000;
 const ROOM_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const ROOM_TTL = 30 * 60 * 1000;
 const MAX_ROOMS = 5000;
-const MSG_LIMIT = 30;
+const MSG_LIMIT = 40;
 const MSG_WINDOW = 5000;
-const REACT_COOLDOWN = 800;   // ms between reactions per player
+const CHAT_COOLDOWN = 600;
+const CHAT_MAX = 100;    // how many messages the room keeps
+const CHAT_LEN = 80;     // max message length
 const STATE_FILE = path.join(__dirname, "rooms.json");
 const SAVE_EVERY = 30_000;
 
@@ -68,7 +70,8 @@ function loadState() {
     for (const [code, room] of Object.entries(data)) {
       room.connected = [null, null];
       room.wins = Array.isArray(room.wins) ? room.wins : [0, 0];
-      room.lastReact = Array.isArray(room.lastReact) ? room.lastReact : [0, 0];
+      room.lastChat = Array.isArray(room.lastChat) ? room.lastChat : [0, 0];
+      room.chat = Array.isArray(room.chat) ? room.chat : [];
       rooms.set(code, room);
     }
     if (rooms.size) console.log(`Restored ${rooms.size} room(s).`);
@@ -92,7 +95,8 @@ function makeRoom() {
     lines: [0, 0],
     words: [[], []],
     wins: [0, 0],
-    lastReact: [0, 0],
+    chat: [],                 // [{ from, text, ts }]
+    lastChat: [0, 0],
     finished: false,
     winner: null,
     emptiedAt: null,
@@ -135,6 +139,7 @@ function publicState(room, viewer) {
     lines: room.lines,
     words: room.words,
     wins: room.wins,
+    chat: room.chat,
     finished: room.finished,
     winner: room.winner,
     playersConnected: room.connected.map(Boolean)
@@ -146,7 +151,7 @@ const broadcast = room => room.connected.forEach((ws, i) => send(ws, publicState
 const error = (ws, message) => send(ws, { type: "error", message });
 
 /* --------------------------- ws connection --------------------------- */
-const VALID_TYPES = new Set(["create", "join", "rejoin", "call", "restart", "react"]);
+const VALID_TYPES = new Set(["create", "join", "rejoin", "call", "restart", "chat"]);
 
 wss.on("connection", ws => {
   ws.on("error", () => {});
@@ -233,18 +238,24 @@ wss.on("connection", ws => {
 
     if (!room || player === null) return error(ws, "Create or join a room first.");
 
-    /* -------- react -------- */
-    if (msg.type === "react") {
-      if (!(room.connected[0] && room.connected[1])) return;   // silent
+    /* -------- chat -------- */
+    if (msg.type === "chat") {
+      if (!(room.connected[0] && room.connected[1])) return;
       const now = Date.now();
-      if (now - room.lastReact[player] < REACT_COOLDOWN) return;
-      room.lastReact[player] = now;
+      if (now - room.lastChat[player] < CHAT_COOLDOWN) return;
+      room.lastChat[player] = now;
 
-      const text = String(msg.text || "").slice(0, 40).trim();
+      const text = String(msg.text || "").slice(0, CHAT_LEN).trim();
       if (!text) return;
 
-      const payload = { type: "reaction", from: player, text };
-      room.connected.forEach(w => send(w, payload));
+      const entry = { from: player, text, ts: now };
+      room.chat.push(entry);
+      if (room.chat.length > CHAT_MAX) room.chat.shift();
+
+      room.connected.forEach(w =>
+        send(w, { type: "chat", from: player, text, ts: now })
+      );
+      saveState();
       return;
     }
 
@@ -288,6 +299,7 @@ wss.on("connection", ws => {
       room.starter = 1 - room.starter;
       room.turn = room.starter;
       room.event = { seq: room.event.seq + 1, n: null, by: null, gained: [0, 0] };
+      // Note: chat persists across rounds.
       broadcast(room);
       saveState();
       return;
