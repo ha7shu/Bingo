@@ -712,7 +712,7 @@ body.turn-them .sheet.theirs .sheet-owner{color:var(--pen-red)}
   padding:18px 40px;
   border:0;
   border-radius:999px;
-  background:var(--pen-red);
+  background:var(--ink);
   color:var(--paper-1);
   font-family:var(--serif);
   font-weight:700;
@@ -720,10 +720,10 @@ body.turn-them .sheet.theirs .sheet-owner{color:var(--pen-red)}
   letter-spacing:.4px;
   cursor:pointer;
   white-space:nowrap;
-  /* inner cream ring + thin red outer ring — lifts it off the paper sheets */
+  /* inner cream ring + thin ink outer ring — lifts it off the paper sheets */
   box-shadow:
     0 0 0 4px var(--paper-1),
-    0 0 0 6px var(--pen-red),
+    0 0 0 6px var(--ink),
     0 18px 40px #000000aa,
     0 4px 10px #00000066;
   transition:background .15s ease, box-shadow .15s ease;
@@ -731,10 +731,10 @@ body.turn-them .sheet.theirs .sheet-owner{color:var(--pen-red)}
 }
 .play-again[hidden]{display:none}
 .play-again:hover{
-  background:var(--pen-red-hi);
+  background:#2a2620;
   box-shadow:
     0 0 0 4px var(--paper-1),
-    0 0 0 6px var(--pen-red-hi),
+    0 0 0 6px #2a2620,
     0 22px 48px #000000aa,
     0 4px 10px #00000066;
 }
@@ -849,14 +849,14 @@ body.turn-them .sheet.theirs .sheet-owner{color:var(--pen-red)}
     font-size:16px;
     box-shadow:
       0 0 0 3px var(--paper-1),
-      0 0 0 5px var(--pen-red),
+      0 0 0 5px var(--ink),
       0 14px 32px #000000aa,
       0 3px 8px #00000066;
   }
   .play-again:hover{
     box-shadow:
       0 0 0 3px var(--paper-1),
-      0 0 0 5px var(--pen-red-hi),
+      0 0 0 5px #2a2620,
       0 16px 36px #000000aa,
       0 3px 8px #00000066;
   }
