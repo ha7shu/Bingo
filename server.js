@@ -19,6 +19,7 @@ const ROOM_TTL = 30 * 60 * 1000;
 const MAX_ROOMS = 5000;
 const MSG_LIMIT = 30;
 const MSG_WINDOW = 5000;
+const REACT_COOLDOWN = 800;   // ms between reactions per player
 const STATE_FILE = path.join(__dirname, "rooms.json");
 const SAVE_EVERY = 30_000;
 
@@ -67,6 +68,7 @@ function loadState() {
     for (const [code, room] of Object.entries(data)) {
       room.connected = [null, null];
       room.wins = Array.isArray(room.wins) ? room.wins : [0, 0];
+      room.lastReact = Array.isArray(room.lastReact) ? room.lastReact : [0, 0];
       rooms.set(code, room);
     }
     if (rooms.size) console.log(`Restored ${rooms.size} room(s).`);
@@ -90,6 +92,7 @@ function makeRoom() {
     lines: [0, 0],
     words: [[], []],
     wins: [0, 0],
+    lastReact: [0, 0],
     finished: false,
     winner: null,
     emptiedAt: null,
@@ -143,7 +146,7 @@ const broadcast = room => room.connected.forEach((ws, i) => send(ws, publicState
 const error = (ws, message) => send(ws, { type: "error", message });
 
 /* --------------------------- ws connection --------------------------- */
-const VALID_TYPES = new Set(["create", "join", "rejoin", "call", "restart"]);
+const VALID_TYPES = new Set(["create", "join", "rejoin", "call", "restart", "react"]);
 
 wss.on("connection", ws => {
   ws.on("error", () => {});
@@ -229,6 +232,21 @@ wss.on("connection", ws => {
     }
 
     if (!room || player === null) return error(ws, "Create or join a room first.");
+
+    /* -------- react -------- */
+    if (msg.type === "react") {
+      if (!(room.connected[0] && room.connected[1])) return;   // silent
+      const now = Date.now();
+      if (now - room.lastReact[player] < REACT_COOLDOWN) return;
+      room.lastReact[player] = now;
+
+      const text = String(msg.text || "").slice(0, 40).trim();
+      if (!text) return;
+
+      const payload = { type: "reaction", from: player, text };
+      room.connected.forEach(w => send(w, payload));
+      return;
+    }
 
     /* -------- call -------- */
     if (msg.type === "call") {

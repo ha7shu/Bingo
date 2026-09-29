@@ -271,7 +271,6 @@ body.game-active .tb-tagline{display:none}
   font-size:16px;color:var(--ink-2);
 }
 
-/* Lobby intro — a small welcome note at the top of the sheet */
 .pc-intro{
   margin:0 0 22px;
   padding-bottom:18px;
@@ -551,7 +550,6 @@ body.turn-them .sheet.theirs .sheet-owner{color:var(--pen-red)}
   z-index:3;
 }
 
-/* Cross drawn with CSS pseudo-elements — always inside the cell */
 .cell.cut::before,
 .cell.cut::after{
   content:"";
@@ -577,7 +575,6 @@ body.turn-them .sheet.theirs .sheet-owner{color:var(--pen-red)}
   to  {opacity:1;transform:translate(-50%,-50%) rotate(-45deg) scale(1)}
 }
 
-/* Optimistic cut — half-opacity stroke until the server confirms */
 .cell.pending{
   background:#00000006;
   border-color:var(--ink-5);
@@ -784,6 +781,112 @@ body.turn-them .sheet.theirs .sheet-owner{color:var(--pen-red)}
 }
 
 /* ==========================================================================
+   REACTIONS
+   ========================================================================== */
+
+/* Floating stacks — bubbles from each player stack on their own side */
+.react-stack{
+  position:fixed;
+  bottom:calc(74px + env(safe-area-inset-bottom, 0px));
+  display:flex;
+  flex-direction:column;
+  gap:6px;
+  pointer-events:none;
+  z-index:26;
+  max-width:min(46vw, 260px);
+}
+.react-stack.left { left: 20px;  align-items: flex-start; }
+.react-stack.right{ right: 20px; align-items: flex-end; }
+
+.react-bubble{
+  padding:9px 14px;
+  border-radius:18px;
+  background:linear-gradient(180deg, var(--paper-1), var(--paper-2));
+  color:var(--ink);
+  font-family:var(--ui);
+  font-size:22px;
+  line-height:1.1;
+  text-align:center;
+  word-break:break-word;
+  box-shadow:
+    0 0 0 1px #00000010,
+    0 10px 24px #00000066,
+    0 2px 6px #0000003a;
+  animation:bubblePop 2.8s cubic-bezier(.2,.9,.3,1) forwards;
+  max-width:100%;
+}
+.react-bubble.mine{ border:1.5px solid var(--pen-red); }
+.react-bubble.theirs{ border:1.5px solid var(--ink); }
+.react-bubble.custom{
+  font-family:var(--hand);
+  font-size:17px;
+  font-weight:600;
+  padding:8px 14px;
+}
+@keyframes bubblePop{
+  0%  { opacity:0; transform:translateY(14px) scale(.7); }
+  14% { opacity:1; transform:translateY(0) scale(1.04); }
+  24% { transform:translateY(0) scale(1); }
+  78% { opacity:1; transform:translateY(0) scale(1); }
+  100%{ opacity:0; transform:translateY(-10px) scale(.96); }
+}
+
+/* Reaction bar — a quiet pill that comes alive on hover/focus */
+.react-bar{
+  position:fixed;
+  bottom:calc(14px + env(safe-area-inset-bottom, 0px));
+  left:50%;
+  transform:translateX(-50%);
+  display:none;
+  align-items:center;
+  gap:2px;
+  padding:5px 7px;
+  border-radius:999px;
+  background:rgba(15, 13, 10, 0.9);
+  border:1px solid #ffffff14;
+  backdrop-filter:blur(12px);
+  -webkit-backdrop-filter:blur(12px);
+  box-shadow:0 12px 32px #00000088, 0 2px 6px #00000055;
+  z-index:12;
+  opacity:.55;
+  transition:opacity .28s ease;
+}
+body.game-active .react-bar{ display:flex; }
+.react-bar:hover,
+.react-bar:focus-within{ opacity:1; }
+
+.react-emoji{
+  width:34px;height:34px;
+  padding:0;
+  border:0;
+  background:transparent;
+  font-size:19px;
+  line-height:1;
+  cursor:pointer;
+  border-radius:50%;
+  display:grid;place-items:center;
+  transition:background .12s ease, transform .12s ease;
+}
+.react-emoji:hover{ background:#ffffff14; transform:scale(1.08); }
+.react-emoji:active{ transform:scale(.9); }
+.react-emoji:disabled{ opacity:.4; cursor:default; transform:none; }
+
+.react-input{
+  width:140px;
+  border:0;
+  background:transparent;
+  color:#f0e7d1;
+  font-family:var(--ui);
+  font-size:12px;
+  padding:7px 10px;
+  outline:none;
+  border-radius:999px;
+  transition:background .15s ease;
+}
+.react-input::placeholder{ color:#6b6454; }
+.react-input:focus{ background:#ffffff10; }
+
+/* ==========================================================================
    TOAST
    ========================================================================== */
 .toast{
@@ -904,16 +1007,37 @@ body.turn-them .sheet.theirs .sheet-owner{color:var(--pen-red)}
   .pc-title{font-size:24px}
   .pc-stamp{width:44px;height:44px;font-size:13px}
   .inv-code{font-size:24px;letter-spacing:6px}
+
+  /* Reaction bar — tighter on mobile; input shrinks but stays usable */
+  .react-bar{
+    bottom:calc(10px + env(safe-area-inset-bottom, 0px));
+    padding:4px 5px;
+    gap:1px;
+    max-width:calc(100vw - 16px);
+    opacity:.7;
+  }
+  .react-emoji{ width:30px; height:30px; font-size:17px; }
+  .react-input{ width:88px; font-size:11px; padding:6px 8px; }
+
+  .react-stack{
+    bottom:calc(64px + env(safe-area-inset-bottom, 0px));
+    max-width:60vw;
+  }
+  .react-stack.left{ left:12px; }
+  .react-stack.right{ right:12px; }
+  .react-bubble{ font-size:20px; padding:8px 12px; }
+  .react-bubble.custom{ font-size:15px; }
 }
 
 @media (max-width: 400px){
   .turn-note{font-size:14px;padding:6px 10px}
   .cell{font-size:clamp(12px, 5.4vw, 18px)}
   .play-again{padding:13px 26px;font-size:14px}
+  .react-emoji{ width:28px; height:28px; font-size:15px; }
+  .react-input{ width:70px; font-size:10.5px; }
 }
 
 @media (max-height: 680px){
-  /* Short screens: tighten spacing, but the intro stays */
   .pc-head{margin-bottom:12px;padding-bottom:10px}
   .pc-intro{margin-bottom:16px;padding-bottom:14px}
   .pc-copy{font-size:12.5px;line-height:1.6}
@@ -935,6 +1059,9 @@ body.turn-them .sheet.theirs .sheet-owner{color:var(--pen-red)}
   .sheet-cover{display:grid}
   .bingo-track{display:none}
   .sheet-head{padding-bottom:6px;margin-bottom:6px}
+  .react-bar{ padding:3px 4px; }
+  .react-emoji{ width:26px; height:26px; font-size:14px; }
+  .react-input{ width:80px; }
 }
 
 @media (prefers-reduced-motion: reduce){

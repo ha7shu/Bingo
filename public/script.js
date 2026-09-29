@@ -15,7 +15,8 @@
   let prevLineKeys = [new Set(), new Set()];
   let freshN = null, freshT = null;
   let lastTurnAnnounced = null;
-  let pendingN = null;   // optimistic cut awaiting server echo
+  let pendingN = null;
+  let reactCooldownUntil = 0;
 
   const $ = id => document.getElementById(id);
   const letters = ["B", "I", "N", "G", "O"];
@@ -65,57 +66,95 @@
     o.start(t); o.stop(t + dur + .08);
   }
 
-  /* Pencil-on-paper scratch: pink-ish noise through a broad bandpass, with
-     a fast attack and a short trail. Slight randomness on pitch and length
-     so repeated taps don't sound like a loop. */
-  function scratch() {
+  /* Pencil on paper — three layers:
+     1. Friction: filtered white noise with a fibrous amplitude texture
+     2. Drag: a triangle wave dropping ~280→110Hz in 50ms (graphite catching)
+     3. Click: a 5ms transient for the tip touching down
+     Result: a short, dry "tk-shh" that reads as graphite on paper. */
+  function pencil() {
     const a = audio(); if (!a || muted) return;
     const t = a.currentTime;
-    const dur = .13 + Math.random() * .05;
+    const dur = 0.12 + Math.random() * 0.04;
     const frames = Math.max(1, Math.floor(a.sampleRate * dur));
+
+    /* --- Layer 1: friction --- */
     const buf = a.createBuffer(1, frames, a.sampleRate);
     const d = buf.getChannelData(0);
-
-    // Paul Kellet pink-noise approximation — warmer than pure white.
-    let b0 = 0, b1 = 0, b2 = 0;
     for (let i = 0; i < frames; i++) {
       const white = Math.random() * 2 - 1;
-      b0 = 0.99765 * b0 + white * 0.0990460;
-      b1 = 0.96300 * b1 + white * 0.2965164;
-      b2 = 0.57000 * b2 + white * 1.0526913;
-      d[i] = (b0 + b1 + b2 + white * 0.1848) * 0.18;
+      const p = i / frames;
+      const decay = Math.pow(1 - p, 1.5);
+      // Two overlapping sines give an irregular "paper fibre" texture.
+      const texture =
+        0.62
+        + 0.24 * Math.sin(p * Math.PI * 19 + Math.random() * 0.3)
+        + 0.14 * Math.sin(p * Math.PI * 41 + Math.random() * 0.5);
+      d[i] = white * decay * texture;
     }
-
     const src = a.createBufferSource();
     src.buffer = buf;
 
     const bp = a.createBiquadFilter();
     bp.type = "bandpass";
-    bp.frequency.value = 2000 + Math.random() * 1100;
-    bp.Q.value = 0.8;
+    bp.frequency.value = 2600 + Math.random() * 500;
+    bp.Q.value = 1.1;
 
     const hp = a.createBiquadFilter();
     hp.type = "highpass";
-    hp.frequency.value = 700;
-
-    const lp = a.createBiquadFilter();
-    lp.type = "lowpass";
-    lp.frequency.value = 5500;
+    hp.frequency.value = 1200;
 
     const g = a.createGain();
-    g.gain.setValueAtTime(.0001, t);
-    g.gain.exponentialRampToValueAtTime(.06, t + .012);
-    g.gain.exponentialRampToValueAtTime(.0001, t + dur);
+    g.gain.value = 0.085;
 
-    src.connect(bp); bp.connect(hp); hp.connect(lp); lp.connect(g); g.connect(a.destination);
-    src.start(t); src.stop(t + dur + .02);
+    src.connect(bp); bp.connect(hp); hp.connect(g); g.connect(a.destination);
+    src.start(t); src.stop(t + dur + 0.02);
+
+    /* --- Layer 2: drag (the graphite pitch drop) --- */
+    const drag = a.createOscillator();
+    drag.type = "triangle";
+    const f0 = 260 + Math.random() * 60;
+    drag.frequency.setValueAtTime(f0, t);
+    drag.frequency.exponentialRampToValueAtTime(f0 * 0.38, t + 0.05);
+
+    const dragF = a.createBiquadFilter();
+    dragF.type = "bandpass";
+    dragF.frequency.value = 420;
+    dragF.Q.value = 1.8;
+
+    const dragG = a.createGain();
+    dragG.gain.setValueAtTime(0.0001, t);
+    dragG.gain.linearRampToValueAtTime(0.032, t + 0.006);
+    dragG.gain.exponentialRampToValueAtTime(0.0001, t + 0.07);
+
+    drag.connect(dragF); dragF.connect(dragG); dragG.connect(a.destination);
+    drag.start(t); drag.stop(t + 0.08);
+
+    /* --- Layer 3: the tip touching down --- */
+    const clickLen = Math.max(1, Math.floor(a.sampleRate * 0.005));
+    const clickBuf = a.createBuffer(1, clickLen, a.sampleRate);
+    const cd = clickBuf.getChannelData(0);
+    for (let i = 0; i < clickLen; i++) {
+      cd[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / clickLen, 5);
+    }
+    const click = a.createBufferSource();
+    click.buffer = clickBuf;
+
+    const clickF = a.createBiquadFilter();
+    clickF.type = "highpass";
+    clickF.frequency.value = 2500;
+
+    const clickG = a.createGain();
+    clickG.gain.value = 0.04;
+
+    click.connect(clickF); clickF.connect(clickG); clickG.connect(a.destination);
+    click.start(t);
   }
 
   const C4 = 261.63, D4 = 293.66, E4 = 329.63, G4 = 392, A4 = 440;
   const C5 = 523.25, E5 = 659.25, G5 = 783.99, A5 = 880, C6 = 1046.5;
 
   const sfx = {
-    scratch,
+    scratch: pencil,
     line(steps){
       const seq = [C5, E5, G5, A5, C6];
       seq.slice(0, Math.min(seq.length, 2 + steps)).forEach((f, i) =>
@@ -124,6 +163,8 @@
     },
     oppLine(){ tone(G4, 0, .2, "sine", .07); tone(D4, .13, .28, "sine", .07); },
     turn(){ tone(E5, 0, .28, "sine", .09); tone(A4, .04, .34, "sine", .05); },
+    receive(){ tone(1318.5, 0, .10, "sine", .06); tone(1760, .07, .14, "sine", .05); },
+    send(){ tone(880, 0, .06, "triangle", .05); },
     win(){
       [C5, E5, G5, C6].forEach((f, i) => tone(f, i * .13, .55, "sine", .1));
       tone(A5, .55, 1.1, "sine", .09);
@@ -167,7 +208,6 @@
   function trackFresh(prev) {
     const ev = state.event;
     if (!prev || !ev || ev.seq === prev.event.seq || ev.n == null) return;
-    // Skip the fresh animation for my own optimistic cut — the X is already on screen.
     if (ev.by === myPlayer && pendingN === ev.n) return;
     freshN = ev.n;
     clearTimeout(freshT);
@@ -190,13 +230,62 @@
       toast(`${state.names[1 - myPlayer]} completed a line — ${state.lines[1 - myPlayer]}/5`);
       sfx.oppLine();
     } else if (ev.n != null && ev.by !== myPlayer) {
-      // My own cut already played the pencil scratch on tap.
       sfx.scratch();
     }
 
     if (state.turn === myPlayer && prev.turn !== myPlayer && !state.finished) {
       setTimeout(() => sfx.turn(), 260);
     }
+  }
+
+  /* ============================ reactions ============================ */
+  function sendReaction(text) {
+    if (!state || !text) return;
+    const now = Date.now();
+    if (now < reactCooldownUntil) return;
+    reactCooldownUntil = now + 800;
+    send({ type: "react", text: String(text).slice(0, 40) });
+    sfx.send();
+  }
+
+  function showReaction(from, text) {
+    const mine = from === myPlayer;
+    const stack = $(mine ? "reactStackR" : "reactStackL");
+    if (!stack) return;
+
+    const b = document.createElement("div");
+    b.className = "react-bubble " + (mine ? "mine" : "theirs");
+    if (text.length > 3) b.classList.add("custom");
+    b.textContent = text;
+    stack.appendChild(b);
+
+    b.addEventListener("animationend", () => b.remove());
+    // Safety net: if the animation is skipped (reduced motion), still clean up.
+    setTimeout(() => { if (b.parentNode) b.remove(); }, 3200);
+  }
+
+  function wireReactBar() {
+    const bar = $("reactBar");
+    const input = $("reactInput");
+    if (!bar || !input) return;
+
+    bar.querySelectorAll(".react-emoji").forEach(btn => {
+      btn.addEventListener("click", () => sendReaction(btn.dataset.text || btn.textContent));
+    });
+
+    input.addEventListener("keydown", e => {
+      if (e.key === "Enter") {
+        const v = input.value.trim();
+        if (v) {
+          sendReaction(v);
+          input.value = "";
+          input.blur();
+        }
+      } else if (e.key === "Escape") {
+        input.value = "";
+        input.blur();
+      }
+    });
   }
 
   /* ============================== socket ============================= */
@@ -234,11 +323,7 @@
       catch { return; }
 
       if (m.type === "error") {
-        // Roll back any optimistic cut.
-        if (pendingN != null) {
-          pendingN = null;
-          render();
-        }
+        if (pendingN != null) { pendingN = null; render(); }
         if (rejoining) {
           rejoining = false;
           clearSession();
@@ -247,6 +332,12 @@
         } else {
           toast(m.message);
         }
+        return;
+      }
+
+      if (m.type === "reaction") {
+        showReaction(m.from, m.text);
+        if (m.from !== myPlayer) sfx.receive();
         return;
       }
 
@@ -290,14 +381,12 @@
     $("lobby").hidden = true;
     $("game").hidden = false;
 
-    // Server has confirmed the optimistic cut — release the lock.
     if (pendingN != null && state.cut.includes(pendingN)) pendingN = null;
 
     const waiting = !(state.playersConnected[0] && state.playersConnected[1]);
     const finished = state.finished;
     const myTurn = !waiting && !finished && state.turn === myPlayer && pendingN == null;
 
-    /* turn note */
     const note = $("turnNote");
     let noteState = "idle";
     let noteText = "";
@@ -326,7 +415,6 @@
     document.body.classList.toggle("turn-me", myTurn);
     document.body.classList.toggle("turn-them", !waiting && !finished && !myTurn);
 
-    /* scoreboard */
     const board = $("scoreboard");
     if (!waiting && state.wins) {
       board.hidden = false;
@@ -336,7 +424,6 @@
       board.hidden = true;
     }
 
-    /* names + lines + wins */
     $("n1").textContent = state.names[myPlayer];
     $("n2").textContent = state.names[1 - myPlayer];
     $("l1").textContent = state.lines[myPlayer];
@@ -347,12 +434,10 @@
     updateBingoTracker($("bingo1"), state.words[myPlayer]);
     updateBingoTracker($("bingo2"), state.words[1 - myPlayer]);
 
-    /* opponent bar (mobile) */
     $("obName").textContent = state.names[1 - myPlayer];
     $("obLines").textContent = state.lines[1 - myPlayer];
     updateBingoTracker($("obTrack"), state.words[1 - myPlayer]);
 
-    /* boards */
     const myBoard = state.boards[myPlayer];
     const oppBoard = state.boards[1 - myPlayer];
     const cutSet = new Set(state.cut);
@@ -372,17 +457,13 @@
     prevLineKeys[1 - myPlayer] = new Set(oppLines.map(l => l.key));
     firstState = false;
 
-    /* winner stamp + opponent reveal */
     $("sheet1").classList.toggle("winner", finished && state.winner === myPlayer);
     $("sheet2").classList.toggle("winner", finished && state.winner !== myPlayer);
     $("cover2").hidden = finished;
 
     $("game").classList.toggle("finished", finished);
-
-    /* play again button */
     $("playAgain").hidden = !finished;
 
-    /* a11y + tab title */
     if (myTurn && lastTurnAnnounced !== "me") { announce("Your turn"); lastTurnAnnounced = "me"; }
     else if (!myTurn && !waiting && !finished && lastTurnAnnounced !== "them") {
       announce(`${state.names[state.turn]}'s turn`);
@@ -448,8 +529,6 @@
       b.disabled = !isOwn || !myTurn;
       b.onclick = () => {
         if (!myTurn || isCut || pendingN != null) return;
-        // Pencil scratch gives the tap its tactile "ink" moment. The mark
-        // appears instantly; the server echo just confirms it.
         sfx.scratch();
         pendingN = n;
         b.classList.add("pending");
@@ -458,7 +537,6 @@
     });
   }
 
-  /* -------- completed-line strikes (DOM elements) -------- */
   function renderStrikes(el, lines, prevKeys) {
     const present = new Set();
     lines.forEach(l => {
@@ -624,7 +702,7 @@
     const btn = e.target.closest(".tab");
     if (!btn) return;
     switchTab(btn.dataset.tab);
-    sfx.scratch();
+    sfx.send();
     if (btn.dataset.tab === "join") setTimeout(() => $("code").focus(), 60);
   });
 
@@ -684,7 +762,7 @@
     muted = !muted;
     try { localStorage.setItem(MUTE_KEY, muted ? "1" : "0"); } catch {}
     syncMute();
-    if (!muted) { audio(); sfx.scratch(); }
+    if (!muted) { audio(); sfx.send(); }
   };
 
   document.addEventListener("visibilitychange", () => {
@@ -708,5 +786,6 @@
 
   syncMute();
   initFromUrl();
+  wireReactBar();
   connect();
 })();

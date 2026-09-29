@@ -45,7 +45,6 @@
   <main class="stage">
 
     <!-- ===== LOBBY ===== -->
-    <!-- ===== LOBBY ===== -->
     <section class="lobby" id="lobby">
       <div class="paper-card">
         <div class="pc-head">
@@ -112,7 +111,6 @@
     <!-- ===== GAME ===== -->
     <section class="game" id="game" hidden>
 
-      <!-- Compact opponent progress bar (visible on mobile during play) -->
       <div class="opp-bar" id="oppBar" hidden>
         <span class="ob-name" id="obName">Player 2</span>
         <div class="ob-track" id="obTrack" aria-label="Opponent BINGO progress">
@@ -206,6 +204,22 @@
   </main>
 
   <!-- ============ FLOATING UI ============ -->
+
+  <!-- Reaction stacks: bubbles from you on the right, from opponent on the left -->
+  <div class="react-stack left" id="reactStackL" aria-hidden="true"></div>
+  <div class="react-stack right" id="reactStackR" aria-hidden="true"></div>
+
+  <!-- Reaction bar -->
+  <div class="react-bar" id="reactBar" role="toolbar" aria-label="Send a reaction">
+    <button class="react-emoji" type="button" data-text="😂" aria-label="Laugh">😂</button>
+    <button class="react-emoji" type="button" data-text="😱" aria-label="Shock">😱</button>
+    <button class="react-emoji" type="button" data-text="🎉" aria-label="Celebrate">🎉</button>
+    <button class="react-emoji" type="button" data-text="🔥" aria-label="On fire">🔥</button>
+    <button class="react-emoji" type="button" data-text="👀" aria-label="Watching">👀</button>
+    <input class="react-input" id="reactInput" type="text" maxlength="40"
+           placeholder="say something…" autocomplete="off" aria-label="Custom message">
+  </div>
+
   <div class="toast" id="toast" role="alert"></div>
   <div class="live" id="live" role="status" aria-live="polite"></div>
 </div>
