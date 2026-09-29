@@ -29,6 +29,9 @@
   const MUTE_KEY = "bingo-muted";
   const SESSION_KEY = "bingo-session";
 
+  const CHAT_COOLDOWN = 650;   // > server's 600ms so the server never drops
+  const CHAT_SCROLL_SLACK = 60; // px from bottom to count as "at the bottom"
+
   /* ============================ persistence ========================== */
   const loadSession = () => {
     try { return JSON.parse(localStorage.getItem(SESSION_KEY) || "null"); }
@@ -71,17 +74,14 @@
   }
 
   /* ------------------------------------------------------------------
-     PENCIL SOUND — granular synthesis
+     Pencil sound — granular synthesis.
 
-     A real pencil on paper is not a smooth noise bed; it's thousands of
-     tiny collisions between graphite and paper fibres. That's why pure
-     filtered noise always sounds like static. Instead, we generate a
-     buffer that is built from many short noise grains scattered across
-     the stroke, each with its own envelope. The result has the dry,
-     uneven texture of a real mark.
+     A real pencil on paper is a rapid series of tiny collisions between
+     graphite and paper fibres. A smooth noise bed always sounds like
+     static; here we build a buffer from many short noise grains scattered
+     along the stroke, each with its own envelope. Two strokes per tap,
+     matching the visual — crossA and crossB.
      ------------------------------------------------------------------ */
-
-  // One pencil stroke, offset by `delay` seconds in the future.
   function pencilStroke(delay = 0) {
     const a = audio(); if (!a || muted) return;
     const t = a.currentTime + delay;
@@ -90,8 +90,7 @@
     const buf = a.createBuffer(1, frames, a.sampleRate);
     const d = buf.getChannelData(0);
 
-    // Base noise bed with a sharp attack and quick decay — this is the
-    // continuous hiss of the pencil sliding, not the individual grains.
+    // Base noise bed — the continuous hiss of the pencil sliding.
     for (let i = 0; i < frames; i++) {
       const p = i / frames;
       const env = p < 0.04
@@ -100,14 +99,12 @@
       d[i] = (Math.random() * 2 - 1) * env * 0.35;
     }
 
-    // Grains — short noise bursts scattered along the stroke. This is what
-    // separates "pencil on paper" from "white noise played through a filter."
+    // Scattered grains — the paper catching and releasing.
     const grains = 18 + Math.floor(Math.random() * 18);
     for (let g = 0; g < grains; g++) {
       const at = Math.floor(Math.random() * frames * 0.88);
       const len = 6 + Math.floor(Math.random() * 22);
       const amp = 0.25 + Math.random() * 0.55;
-      // Each grain has its own character — some catch hard, some light.
       const bright = 0.7 + Math.random() * 0.6;
       for (let i = 0; i < len && at + i < frames; i++) {
         const gp = i / len;
@@ -116,7 +113,7 @@
       }
     }
 
-    // Gentle soft-clip so loud grains don't crack.
+    // Soft-clip so loud grains don't crack.
     for (let i = 0; i < frames; i++) {
       d[i] = Math.tanh(d[i] * 1.4) * 0.85;
     }
@@ -124,11 +121,6 @@
     const src = a.createBufferSource();
     src.buffer = buf;
 
-    // Character shaping:
-    // - highpass at 800Hz cuts desk rumble
-    // - bandpass at 2.4kHz gives the "graphite" body
-    // - lowpass at 6kHz tames the digital hash
-    // - a subtle peak at 3.2kHz adds the crisp "shh"
     const hp = a.createBiquadFilter();
     hp.type = "highpass";
     hp.frequency.value = 800;
@@ -164,7 +156,6 @@
     src.stop(t + dur + 0.02);
   }
 
-  // A full X = two strokes. Matches the visual: crossA at 0, crossB at .13s.
   function pencil() {
     pencilStroke(0);
     pencilStroke(0.12 + Math.random() * 0.03);
@@ -291,9 +282,13 @@
     if (log) log.scrollTop = log.scrollHeight;
   }
 
-  function appendChatMessage(from, text, ts, animate) {
+  function appendChatMessage(from, text, animate) {
     const log = $("chatLog");
     if (!log) return;
+
+    // If the reader has scrolled up to read history, don't yank them down.
+    const nearBottom =
+      log.scrollHeight - log.scrollTop - log.clientHeight < CHAT_SCROLL_SLACK;
 
     const mine = from === myPlayer;
     const wrap = document.createElement("div");
@@ -301,8 +296,9 @@
 
     const bubble = document.createElement("div");
     bubble.className = "chat-bubble";
-    // Emoji-only messages render large.
-    const isEmoji = text.length <= 3 && /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u.test(text);
+    // Emoji-only messages render large without a bubble.
+    const isEmoji = text.length <= 4 &&
+      /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u.test(text);
     if (isEmoji) bubble.classList.add("emoji");
     bubble.textContent = text;
 
@@ -318,14 +314,14 @@
     // Trim old messages if the DOM gets long — history lives on the server.
     while (log.children.length > 200) log.removeChild(log.firstChild);
 
-    if (animate) scrollChatToBottom();
+    if (animate && nearBottom) scrollChatToBottom();
   }
 
   function renderFullChat(chat) {
     const log = $("chatLog");
     if (!log) return;
     log.innerHTML = "";
-    (chat || []).forEach(m => appendChatMessage(m.from, m.text, m.ts, false));
+    (chat || []).forEach(m => appendChatMessage(m.from, m.text, false));
     scrollChatToBottom();
     renderedChatCount = (chat || []).length;
   }
@@ -333,9 +329,12 @@
   function sendChat(text) {
     const v = String(text || "").trim();
     if (!v) return;
-    const now = Date.now();
-    if (now < chatCooldownUntil) return;
-    chatCooldownUntil = now + 500;
+    if (Date.now() < chatCooldownUntil) return;
+    if (state && (!state.playersConnected[0] || !state.playersConnected[1])) {
+      toast("Waiting for your friend to connect.");
+      return;
+    }
+    chatCooldownUntil = Date.now() + CHAT_COOLDOWN;
     send({ type: "chat", text: v.slice(0, 80) });
     sfx.chatOut();
   }
@@ -359,14 +358,21 @@
     });
 
     quick?.querySelectorAll("button").forEach(btn => {
-      btn.addEventListener("click", () => {
-        sendChat(btn.dataset.text || btn.textContent);
-      });
+      btn.addEventListener("click", () => sendChat(btn.dataset.text || btn.textContent));
     });
 
-    // Escape closes.
+    // Escape closes the panel.
     document.addEventListener("keydown", e => {
       if (e.key === "Escape" && chatOpen) setChatOpen(false);
+    });
+
+    // Click outside closes the panel — but not clicks on the panel or toggle.
+    document.addEventListener("pointerdown", e => {
+      if (!chatOpen) return;
+      const panel = $("chatPanel");
+      const toggle = $("chatToggle");
+      if (panel.contains(e.target) || toggle.contains(e.target)) return;
+      setChatOpen(false);
     });
   }
 
@@ -418,7 +424,7 @@
       }
 
       if (m.type === "chat") {
-        appendChatMessage(m.from, m.text, m.ts, true);
+        appendChatMessage(m.from, m.text, true);
         renderedChatCount++;
         if (m.from !== myPlayer) {
           if (!chatOpen) { unread++; renderBadge(); }
@@ -451,8 +457,7 @@
         trackFresh(prev);
         render();
 
-        // Full sync on first state or after reconnect. For subsequent states,
-        // we only append — the server also pushes chat events in real-time.
+        // Full chat sync when the count differs (reconnect, prune, first join).
         const serverChat = state.chat || [];
         if (serverChat.length !== renderedChatCount) {
           renderFullChat(serverChat);
@@ -470,7 +475,7 @@
   }
 
   /* ============================== render ============================= */
-  function render() {
+  function baseRender() {
     document.body.classList.add("game-active");
     $("lobby").hidden = true;
     $("game").hidden = false;
@@ -568,6 +573,15 @@
       : "BINGO — Two sheets, one game";
 
     scheduleBoardFit();
+  }
+
+  /* Fires the win chime + confetti exactly once per finish. */
+  let _wasFinished = false;
+  function render() {
+    baseRender();
+    const isFinished = !!(state && state.finished);
+    if (isFinished && !_wasFinished) celebrate();
+    _wasFinished = isFinished;
   }
 
   function updateBingoTracker(el, words) {
@@ -867,16 +881,6 @@
   });
 
   document.addEventListener("pointerdown", audio, { once: true });
-
-  /* Fire the win chime + confetti exactly once per finish. */
-  let lastFinished = false;
-  const _render = render;
-  render = function () {
-    const wasFinished = lastFinished;
-    _render();
-    lastFinished = !!(state && state.finished);
-    if (lastFinished && !wasFinished) celebrate();
-  };
 
   syncMute();
   initFromUrl();

@@ -20,8 +20,8 @@ const MAX_ROOMS = 5000;
 const MSG_LIMIT = 40;
 const MSG_WINDOW = 5000;
 const CHAT_COOLDOWN = 600;
-const CHAT_MAX = 100;    // how many messages the room keeps
-const CHAT_LEN = 80;     // max message length
+const CHAT_MAX = 100;
+const CHAT_LEN = 80;
 const STATE_FILE = path.join(__dirname, "rooms.json");
 const SAVE_EVERY = 30_000;
 
@@ -95,7 +95,7 @@ function makeRoom() {
     lines: [0, 0],
     words: [[], []],
     wins: [0, 0],
-    chat: [],                 // [{ from, text, ts }]
+    chat: [],
     lastChat: [0, 0],
     finished: false,
     winner: null,
@@ -248,14 +248,14 @@ wss.on("connection", ws => {
       const text = String(msg.text || "").slice(0, CHAT_LEN).trim();
       if (!text) return;
 
-      const entry = { from: player, text, ts: now };
-      room.chat.push(entry);
+      room.chat.push({ from: player, text, ts: now });
       if (room.chat.length > CHAT_MAX) room.chat.shift();
 
       room.connected.forEach(w =>
         send(w, { type: "chat", from: player, text, ts: now })
       );
-      saveState();
+      // Not saved here — the periodic snapshot interval handles chat
+      // persistence. Game actions (call/restart/create) still save immediately.
       return;
     }
 
@@ -299,7 +299,6 @@ wss.on("connection", ws => {
       room.starter = 1 - room.starter;
       room.turn = room.starter;
       room.event = { seq: room.event.seq + 1, n: null, by: null, gained: [0, 0] };
-      // Note: chat persists across rounds.
       broadcast(room);
       saveState();
       return;
