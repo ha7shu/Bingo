@@ -270,9 +270,33 @@ body.game-active .tb-tagline{display:none}
   font-family:var(--hand);
   font-size:16px;color:var(--ink-2);
 }
-.pc-copy{
+
+/* Lobby intro — a small welcome note at the top of the sheet */
+.pc-intro{
   margin:0 0 22px;
-  font-size:13.5px;line-height:1.65;
+  padding-bottom:18px;
+  border-bottom:1px dashed var(--ink-5);
+}
+.pc-copy{
+  margin:0;
+  font-size:13.5px;line-height:1.7;
+  color:var(--ink-2);
+}
+.pc-rules{
+  display:flex;flex-wrap:wrap;
+  gap:6px;
+  margin-top:12px;
+}
+.pc-rules span{
+  display:inline-flex;align-items:center;
+  padding:4px 10px;
+  border-radius:999px;
+  background:#00000008;
+  border:1px solid var(--ink-5);
+  font-family:var(--ui);
+  font-size:10.5px;
+  font-weight:500;
+  letter-spacing:.4px;
   color:var(--ink-2);
 }
 
@@ -879,20 +903,21 @@ body.turn-them .sheet.theirs .sheet-owner{color:var(--pen-red)}
   .paper-card{padding:22px 18px 18px}
   .pc-title{font-size:24px}
   .pc-stamp{width:44px;height:44px;font-size:13px}
-  .pc-copy{font-size:12.5px;margin-bottom:16px}
   .inv-code{font-size:24px;letter-spacing:6px}
 }
 
 @media (max-width: 400px){
   .turn-note{font-size:14px;padding:6px 10px}
   .cell{font-size:clamp(12px, 5.4vw, 18px)}
-  .pc-copy{display:none}
   .play-again{padding:13px 26px;font-size:14px}
 }
 
 @media (max-height: 680px){
-  .pc-copy{display:none}
+  /* Short screens: tighten spacing, but the intro stays */
   .pc-head{margin-bottom:12px;padding-bottom:10px}
+  .pc-intro{margin-bottom:16px;padding-bottom:14px}
+  .pc-copy{font-size:12.5px;line-height:1.6}
+  .pc-rules span{font-size:10px;padding:3px 8px}
   .sheet{padding:10px 10px 8px}
   .bingo-track{margin-bottom:6px}
   .sheet-foot{padding-top:6px;margin-top:6px}
