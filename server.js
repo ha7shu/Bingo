@@ -15,9 +15,9 @@ const rooms = new Map();
 
 const PORT = process.env.PORT || 10000;
 const ROOM_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-const ROOM_TTL = 30 * 60 * 1000;   // keep empty rooms for 30 minutes
+const ROOM_TTL = 30 * 60 * 1000;   // empty-room lifetime
 const MAX_ROOMS = 5000;
-const MSG_LIMIT = 30;              // messages per window
+const MSG_LIMIT = 30;
 const MSG_WINDOW = 5000;
 const STATE_FILE = path.join(__dirname, "rooms.json");
 const SAVE_EVERY = 30_000;
@@ -66,6 +66,7 @@ function loadState() {
     const data = JSON.parse(fs.readFileSync(STATE_FILE, "utf8"));
     for (const [code, room] of Object.entries(data)) {
       room.connected = [null, null];
+      room.wins = Array.isArray(room.wins) ? room.wins : [0, 0]; // backfill for old rooms
       rooms.set(code, room);
     }
     if (rooms.size) console.log(`Restored ${rooms.size} room(s).`);
@@ -88,6 +89,7 @@ function makeRoom() {
     started: false,
     lines: [0, 0],
     words: [[], []],
+    wins: [0, 0],                // ← wins per player in this room
     finished: false,
     winner: null,
     emptiedAt: null,
@@ -129,6 +131,7 @@ function publicState(room, viewer) {
     started: room.started,
     lines: room.lines,
     words: room.words,
+    wins: room.wins,
     finished: room.finished,
     winner: room.winner,
     playersConnected: room.connected.map(Boolean)
@@ -181,7 +184,6 @@ wss.on("connection", ws => {
       const code = String(msg.code || "").trim().toUpperCase();
       const found = rooms.get(code);
       if (!found) return error(ws, "Room not found. Check the code.");
-      // Gate on token, not socket — prevents seat hijacking after a refresh.
       const slot = found.tokens[0] === null ? 0
                  : found.tokens[1] === null ? 1
                  : -1;
@@ -246,6 +248,7 @@ wss.on("connection", ws => {
       if (room.lines[0] >= 5 || room.lines[1] >= 5) {
         room.finished = true;
         room.winner = room.lines[player] >= 5 ? player : 1 - player;
+        room.wins[room.winner] += 1;         // ← increment wins
       } else {
         room.turn = 1 - player;
       }
@@ -264,9 +267,10 @@ wss.on("connection", ws => {
       room.finished = false;
       room.winner = null;
       room.started = false;
-      room.starter = 1 - room.starter;   // alternate who goes first
+      room.starter = 1 - room.starter;
       room.turn = room.starter;
       room.event = { seq: room.event.seq + 1, n: null, by: null, gained: [0, 0] };
+      // Note: wins are intentionally NOT reset here.
       broadcast(room);
       saveState();
       return;

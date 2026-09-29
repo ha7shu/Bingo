@@ -19,6 +19,11 @@
     <div class="tb-left">
       <span class="wordmark">BINGO</span>
       <span class="tb-tagline">two sheets · one pen · first to five</span>
+      <div class="scoreboard" id="scoreboard" hidden title="Wins this room">
+        <span class="sb-me"><b id="sbMeWins">0</b></span>
+        <span class="sb-dash">–</span>
+        <span class="sb-them"><b id="sbThemWins">0</b></span>
+      </div>
     </div>
 
     <div class="turn-note" id="turnNote" data-state="idle">
@@ -98,6 +103,16 @@
 
     <!-- ===== GAME ===== -->
     <section class="game" id="game" hidden>
+
+      <!-- Compact opponent progress bar (visible on mobile during play) -->
+      <div class="opp-bar" id="oppBar" hidden>
+        <span class="ob-name" id="obName">Player 2</span>
+        <div class="ob-track" id="obTrack" aria-label="Opponent BINGO progress">
+          <span>B</span><span>I</span><span>N</span><span>G</span><span>O</span>
+        </div>
+        <span class="ob-lines"><b id="obLines">0</b>/5</span>
+      </div>
+
       <article class="sheet mine" id="sheet1">
         <header class="sheet-head">
           <span class="sheet-owner" id="n1">Player 1</span>
@@ -124,10 +139,18 @@
         </div>
 
         <footer class="sheet-foot">
-          <span class="foot-label">lines</span>
-          <span class="foot-score"><b id="l1">0</b><span>/5</span></span>
+          <span class="foot-item">
+            <span class="foot-label">lines</span>
+            <b id="l1">0</b><span class="foot-of">/5</span>
+          </span>
+          <span class="foot-item">
+            <span class="foot-label">wins</span>
+            <b id="w1">0</b>
+          </span>
         </footer>
       </article>
+
+      <button class="play-again" id="playAgain" type="button" hidden>Play again</button>
 
       <article class="sheet theirs" id="sheet2">
         <header class="sheet-head">
@@ -161,15 +184,20 @@
         </div>
 
         <footer class="sheet-foot">
-          <span class="foot-label">lines</span>
-          <span class="foot-score"><b id="l2">0</b><span>/5</span></span>
+          <span class="foot-item">
+            <span class="foot-label">lines</span>
+            <b id="l2">0</b><span class="foot-of">/5</span>
+          </span>
+          <span class="foot-item">
+            <span class="foot-label">wins</span>
+            <b id="w2">0</b>
+          </span>
         </footer>
       </article>
     </section>
   </main>
 
   <!-- ============ FLOATING UI ============ -->
-  <button class="play-again" id="playAgain" type="button" hidden>Play again</button>
   <div class="toast" id="toast" role="alert"></div>
   <div class="live" id="live" role="status" aria-live="polite"></div>
 </div>

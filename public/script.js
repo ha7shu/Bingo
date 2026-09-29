@@ -268,13 +268,31 @@
     document.body.classList.toggle("turn-me", myTurn);
     document.body.classList.toggle("turn-them", !waiting && !finished && !myTurn);
 
-    /* names + scores */
+    /* scoreboard (wins this room) */
+    const board = $("scoreboard");
+    if (!waiting && state.wins) {
+      board.hidden = false;
+      $("sbMeWins").textContent = state.wins[myPlayer];
+      $("sbThemWins").textContent = state.wins[1 - myPlayer];
+    } else {
+      board.hidden = true;
+    }
+
+    /* names + lines */
     $("n1").textContent = state.names[myPlayer];
     $("n2").textContent = state.names[1 - myPlayer];
     $("l1").textContent = state.lines[myPlayer];
     $("l2").textContent = state.lines[1 - myPlayer];
+    $("w1").textContent = state.wins ? state.wins[myPlayer] : 0;
+    $("w2").textContent = state.wins ? state.wins[1 - myPlayer] : 0;
+
     updateBingoTracker($("bingo1"), state.words[myPlayer]);
     updateBingoTracker($("bingo2"), state.words[1 - myPlayer]);
+
+    /* opponent bar (mobile) */
+    $("obName").textContent = state.names[1 - myPlayer];
+    $("obLines").textContent = state.lines[1 - myPlayer];
+    updateBingoTracker($("obTrack"), state.words[1 - myPlayer]);
 
     /* boards */
     const myBoard = state.boards[myPlayer];
@@ -301,13 +319,11 @@
     $("sheet2").classList.toggle("winner", finished && state.winner !== myPlayer);
     $("cover2").hidden = finished;
 
-    /* mobile: show both sheets stacked once finished */
+    /* mobile: show both sheets stacked + opponent bar hidden */
     $("game").classList.toggle("finished", finished);
 
     /* play again button */
-    const btn = $("playAgain");
-    btn.hidden = !finished;
-    btn.classList.toggle("show", finished);
+    $("playAgain").hidden = !finished;
 
     /* a11y + tab title */
     if (myTurn && lastTurnAnnounced !== "me") { announce("Your turn"); lastTurnAnnounced = "me"; }
@@ -319,7 +335,6 @@
       ? "● Your turn — BINGO"
       : "BINGO — Two sheets, one game";
 
-    /* Reflow boards so they stay perfectly square */
     scheduleBoardFit();
   }
 
@@ -381,7 +396,7 @@
     });
   }
 
-  /* -------- completed-line strikes (DOM elements, CSS-positioned) -------- */
+  /* -------- completed-line strikes (DOM elements) -------- */
   function renderStrikes(el, lines, prevKeys) {
     const present = new Set();
     lines.forEach(l => {
@@ -427,9 +442,6 @@
   }
 
   /* ========================== board fitting ========================== */
-  /* Set explicit pixel size on each visible board-wrap so the board is
-     always a perfect square — this keeps crosses and line strikes aligned
-     no matter what the flex layout would otherwise do. */
   let fitScheduled = false;
   function scheduleBoardFit() {
     if (fitScheduled) return;
@@ -453,11 +465,17 @@
     const gap = parseFloat(cs.gap) || 0;
     const n = sheets.length;
 
+    // Space that one sheet gets, accounting for the play-again button
+    // between them (only when finished).
+    const extra = [...game.children].filter(c =>
+      c.classList.contains("play-again") && !c.hidden
+    ).length;
+
     const cellByW = isColumn
       ? gameRect.width
-      : (gameRect.width - gap * (n - 1)) / n;
+      : (gameRect.width - gap * (n + extra - 1)) / n;
     const cellByH = isColumn
-      ? (gameRect.height - gap * (n - 1)) / n
+      ? (gameRect.height - gap * (n + extra - 1)) / n
       : gameRect.height;
 
     sheets.forEach(sheet => {
@@ -473,7 +491,7 @@
       let chrome = 0;
       for (const sel of [".sheet-head", ".bingo-track", ".sheet-foot"]) {
         const el = sheet.querySelector(sel);
-        if (!el) continue;
+        if (!el || el.offsetParent === null) continue;
         const ecs = getComputedStyle(el);
         chrome += el.getBoundingClientRect().height;
         chrome += (parseFloat(ecs.marginTop) || 0);
