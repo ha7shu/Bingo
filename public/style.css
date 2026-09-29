@@ -480,7 +480,6 @@ body.turn-them .sheet.theirs .sheet-owner{color:var(--pen-red)}
 }
 .bingo-track span.done{color:var(--pen-red)}
 
-/* Board wrap — JS sets explicit px size to keep the square perfect */
 .board-wrap{
   position:relative;
   flex:0 0 auto;
@@ -496,7 +495,6 @@ body.turn-them .sheet.theirs .sheet-owner{color:var(--pen-red)}
   gap:5px;
 }
 
-/* cells */
 .cell{
   position:relative;
   padding:0;
@@ -554,6 +552,26 @@ body.turn-them .sheet.theirs .sheet-owner{color:var(--pen-red)}
   from{opacity:0;transform:translate(-50%,-50%) rotate(-45deg) scale(.4)}
   to  {opacity:1;transform:translate(-50%,-50%) rotate(-45deg) scale(1)}
 }
+
+/* Optimistic cut — half-opacity stroke until the server confirms */
+.cell.pending{
+  background:#00000006;
+  border-color:var(--ink-5);
+}
+.cell.pending::before,
+.cell.pending::after{
+  content:"";
+  position:absolute;
+  left:50%;top:50%;
+  width:76%;
+  height:1.2px;
+  background:var(--pen-red);
+  opacity:.45;
+  border-radius:2px;
+  pointer-events:none;
+}
+.cell.pending::before{transform:translate(-50%,-50%) rotate(45deg)}
+.cell.pending::after {transform:translate(-50%,-50%) rotate(-45deg)}
 
 /* ==========================================================================
    Completed-line strikes
@@ -621,7 +639,6 @@ body.turn-them .sheet.theirs .sheet-owner{color:var(--pen-red)}
   100%{transform:rotate(-8deg) scale(1);opacity:.82}
 }
 
-/* Sheet footer — lines + wins */
 .sheet-foot{
   display:flex;align-items:baseline;justify-content:space-between;
   gap:12px;
@@ -641,7 +658,6 @@ body.turn-them .sheet.theirs .sheet-owner{color:var(--pen-red)}
 .foot-item b{font-size:20px;font-weight:700}
 .foot-of{color:var(--ink-3);font-size:13px;margin-left:-2px}
 
-/* Hidden cover on opponent's sheet */
 .sheet-cover{
   position:absolute;inset:0;
   display:grid;place-items:center;
@@ -674,7 +690,6 @@ body.turn-them .sheet.theirs .sheet-owner{color:var(--pen-red)}
   margin-top:2px;
 }
 
-/* Opponent bar (mobile only) */
 .opp-bar{display:none}
 .ob-name{
   font-family:var(--serif);
@@ -700,7 +715,7 @@ body.turn-them .sheet.theirs .sheet-owner{color:var(--pen-red)}
 .ob-lines b{font-size:14px}
 
 /* ==========================================================================
-   PLAY AGAIN — overlaps the sheets, centered on the game area
+   PLAY AGAIN
    ========================================================================== */
 .play-again{
   position:absolute;
@@ -720,7 +735,6 @@ body.turn-them .sheet.theirs .sheet-owner{color:var(--pen-red)}
   letter-spacing:.4px;
   cursor:pointer;
   white-space:nowrap;
-  /* inner cream ring + thin ink outer ring — lifts it off the paper sheets */
   box-shadow:
     0 0 0 4px var(--paper-1),
     0 0 0 6px var(--ink),
@@ -774,7 +788,6 @@ body.turn-them .sheet.theirs .sheet-owner{color:var(--pen-red)}
   .board{gap:4px}
 }
 
-/* Mobile — one sheet at a time; both stacked once finished */
 @media (max-width: 720px){
   .page{padding:10px 10px 12px;gap:8px}
   .topbar{grid-template-columns:auto 1fr auto;gap:8px;min-height:36px}
@@ -836,6 +849,8 @@ body.turn-them .sheet.theirs .sheet-owner{color:var(--pen-red)}
   .cell{border-radius:2px;font-size:clamp(14px, 5vw, 22px)}
   .cell.cut::before,
   .cell.cut::after{height:1.1px;width:72%}
+  .cell.pending::before,
+  .cell.pending::after{height:1.1px;width:72%}
   .strike.row{height:1.3px; top:calc(10% + var(--idx) * 20% - 0.65px)}
   .strike.col{width:1.3px; left:calc(10% + var(--idx) * 20% - 0.65px)}
   .strike.diag{height:1.3px; top:calc(50% - 0.65px)}
@@ -883,7 +898,6 @@ body.turn-them .sheet.theirs .sheet-owner{color:var(--pen-red)}
   .sheet-foot{padding-top:6px;margin-top:6px}
 }
 
-/* Landscape phones — side-by-side again */
 @media (max-width: 900px) and (orientation: landscape) and (max-height: 520px){
   .game{
     flex-direction:row;

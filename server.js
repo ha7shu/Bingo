@@ -15,7 +15,7 @@ const rooms = new Map();
 
 const PORT = process.env.PORT || 10000;
 const ROOM_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-const ROOM_TTL = 30 * 60 * 1000;   // empty-room lifetime
+const ROOM_TTL = 30 * 60 * 1000;
 const MAX_ROOMS = 5000;
 const MSG_LIMIT = 30;
 const MSG_WINDOW = 5000;
@@ -66,7 +66,7 @@ function loadState() {
     const data = JSON.parse(fs.readFileSync(STATE_FILE, "utf8"));
     for (const [code, room] of Object.entries(data)) {
       room.connected = [null, null];
-      room.wins = Array.isArray(room.wins) ? room.wins : [0, 0]; // backfill for old rooms
+      room.wins = Array.isArray(room.wins) ? room.wins : [0, 0];
       rooms.set(code, room);
     }
     if (rooms.size) console.log(`Restored ${rooms.size} room(s).`);
@@ -89,7 +89,7 @@ function makeRoom() {
     started: false,
     lines: [0, 0],
     words: [[], []],
-    wins: [0, 0],                // ← wins per player in this room
+    wins: [0, 0],
     finished: false,
     winner: null,
     emptiedAt: null,
@@ -248,7 +248,7 @@ wss.on("connection", ws => {
       if (room.lines[0] >= 5 || room.lines[1] >= 5) {
         room.finished = true;
         room.winner = room.lines[player] >= 5 ? player : 1 - player;
-        room.wins[room.winner] += 1;         // ← increment wins
+        room.wins[room.winner] += 1;
       } else {
         room.turn = 1 - player;
       }
@@ -270,7 +270,6 @@ wss.on("connection", ws => {
       room.starter = 1 - room.starter;
       room.turn = room.starter;
       room.event = { seq: room.event.seq + 1, n: null, by: null, gained: [0, 0] };
-      // Note: wins are intentionally NOT reset here.
       broadcast(room);
       saveState();
       return;
@@ -308,6 +307,10 @@ setInterval(() => {
 const shutdown = () => { saveState(); process.exit(0); };
 process.on("SIGINT", shutdown);
 process.on("SIGTERM", shutdown);
+
+// Disable Nagle's algorithm — small WebSocket frames otherwise get held up
+// to 40ms by the kernel waiting to coalesce. Measurable win on every tap.
+server.on("connection", socket => socket.setNoDelay(true));
 
 server.listen(PORT, "0.0.0.0", () => {
   console.log(`BINGO server listening on port ${PORT}`);

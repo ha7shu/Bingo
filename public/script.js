@@ -15,6 +15,7 @@
   let prevLineKeys = [new Set(), new Set()];
   let freshN = null, freshT = null;
   let lastTurnAnnounced = null;
+  let pendingN = null;   // optimistic cut awaiting server echo
 
   const $ = id => document.getElementById(id);
   const letters = ["B", "I", "N", "G", "O"];
@@ -64,13 +65,57 @@
     o.start(t); o.stop(t + dur + .08);
   }
 
+  /* Pencil-on-paper scratch: pink-ish noise through a broad bandpass, with
+     a fast attack and a short trail. Slight randomness on pitch and length
+     so repeated taps don't sound like a loop. */
+  function scratch() {
+    const a = audio(); if (!a || muted) return;
+    const t = a.currentTime;
+    const dur = .13 + Math.random() * .05;
+    const frames = Math.max(1, Math.floor(a.sampleRate * dur));
+    const buf = a.createBuffer(1, frames, a.sampleRate);
+    const d = buf.getChannelData(0);
+
+    // Paul Kellet pink-noise approximation — warmer than pure white.
+    let b0 = 0, b1 = 0, b2 = 0;
+    for (let i = 0; i < frames; i++) {
+      const white = Math.random() * 2 - 1;
+      b0 = 0.99765 * b0 + white * 0.0990460;
+      b1 = 0.96300 * b1 + white * 0.2965164;
+      b2 = 0.57000 * b2 + white * 1.0526913;
+      d[i] = (b0 + b1 + b2 + white * 0.1848) * 0.18;
+    }
+
+    const src = a.createBufferSource();
+    src.buffer = buf;
+
+    const bp = a.createBiquadFilter();
+    bp.type = "bandpass";
+    bp.frequency.value = 2000 + Math.random() * 1100;
+    bp.Q.value = 0.8;
+
+    const hp = a.createBiquadFilter();
+    hp.type = "highpass";
+    hp.frequency.value = 700;
+
+    const lp = a.createBiquadFilter();
+    lp.type = "lowpass";
+    lp.frequency.value = 5500;
+
+    const g = a.createGain();
+    g.gain.setValueAtTime(.0001, t);
+    g.gain.exponentialRampToValueAtTime(.06, t + .012);
+    g.gain.exponentialRampToValueAtTime(.0001, t + dur);
+
+    src.connect(bp); bp.connect(hp); hp.connect(lp); lp.connect(g); g.connect(a.destination);
+    src.start(t); src.stop(t + dur + .02);
+  }
+
   const C4 = 261.63, D4 = 293.66, E4 = 329.63, G4 = 392, A4 = 440;
   const C5 = 523.25, E5 = 659.25, G5 = 783.99, A5 = 880, C6 = 1046.5;
 
   const sfx = {
-    tap(){ tone(A5, 0, .06, "triangle", .05); },
-    ink(){ tone(180, 0, .10, "triangle", .05); tone(140, .08, .14, "triangle", .045); },
-    call(){ tone(E5, 0, .12, "sine", .08); tone(A5, .09, .22, "sine", .09); },
+    scratch,
     line(steps){
       const seq = [C5, E5, G5, A5, C6];
       seq.slice(0, Math.min(seq.length, 2 + steps)).forEach((f, i) =>
@@ -122,6 +167,8 @@
   function trackFresh(prev) {
     const ev = state.event;
     if (!prev || !ev || ev.seq === prev.event.seq || ev.n == null) return;
+    // Skip the fresh animation for my own optimistic cut — the X is already on screen.
+    if (ev.by === myPlayer && pendingN === ev.n) return;
     freshN = ev.n;
     clearTimeout(freshT);
     freshT = setTimeout(() => { freshN = null; }, 700);
@@ -142,9 +189,9 @@
     } else if (oppDelta > 0) {
       toast(`${state.names[1 - myPlayer]} completed a line — ${state.lines[1 - myPlayer]}/5`);
       sfx.oppLine();
-    } else if (ev.n != null) {
-      sfx.ink();
-      setTimeout(() => sfx.call(), 120);
+    } else if (ev.n != null && ev.by !== myPlayer) {
+      // My own cut already played the pencil scratch on tap.
+      sfx.scratch();
     }
 
     if (state.turn === myPlayer && prev.turn !== myPlayer && !state.finished) {
@@ -187,6 +234,11 @@
       catch { return; }
 
       if (m.type === "error") {
+        // Roll back any optimistic cut.
+        if (pendingN != null) {
+          pendingN = null;
+          render();
+        }
         if (rejoining) {
           rejoining = false;
           clearSession();
@@ -238,9 +290,12 @@
     $("lobby").hidden = true;
     $("game").hidden = false;
 
+    // Server has confirmed the optimistic cut — release the lock.
+    if (pendingN != null && state.cut.includes(pendingN)) pendingN = null;
+
     const waiting = !(state.playersConnected[0] && state.playersConnected[1]);
     const finished = state.finished;
-    const myTurn = !waiting && !finished && state.turn === myPlayer;
+    const myTurn = !waiting && !finished && state.turn === myPlayer && pendingN == null;
 
     /* turn note */
     const note = $("turnNote");
@@ -255,6 +310,9 @@
     } else if (waiting) {
       noteState = "waiting";
       noteText = "Waiting for your friend…";
+    } else if (pendingN != null) {
+      noteState = "theirs";
+      noteText = `Calling ${pendingN}…`;
     } else if (myTurn) {
       noteState = "mine";
       noteText = "Your turn — tap a number";
@@ -319,7 +377,6 @@
     $("sheet2").classList.toggle("winner", finished && state.winner !== myPlayer);
     $("cover2").hidden = finished;
 
-    /* mobile: show both sheets stacked + opponent bar hidden */
     $("game").classList.toggle("finished", finished);
 
     /* play again button */
@@ -348,7 +405,7 @@
   function renderBoard(el, board, isOwn) {
     const cut = new Set(state.cut);
     const waiting = !(state.playersConnected[0] && state.playersConnected[1]);
-    const myTurn = isOwn && !waiting && myPlayer === state.turn && !state.finished;
+    const myTurn = isOwn && !waiting && myPlayer === state.turn && !state.finished && pendingN == null;
 
     if (el.children.length !== 25) {
       el.innerHTML = "";
@@ -377,6 +434,7 @@
 
       let cls = "cell";
       if (isCut) cls += " cut";
+      if (isOwn && pendingN === n) cls += " pending";
       if (isOwn && !isCut && !myTurn) cls += " disabled";
       if (isCut && n === freshN) cls += " fresh";
       if (b.className !== cls) b.className = cls;
@@ -389,8 +447,12 @@
 
       b.disabled = !isOwn || !myTurn;
       b.onclick = () => {
-        if (!myTurn || isCut) return;
-        sfx.tap();
+        if (!myTurn || isCut || pendingN != null) return;
+        // Pencil scratch gives the tap its tactile "ink" moment. The mark
+        // appears instantly; the server echo just confirms it.
+        sfx.scratch();
+        pendingN = n;
+        b.classList.add("pending");
         send({ type: "call", number: n });
       };
     });
@@ -465,8 +527,6 @@
     const gap = parseFloat(cs.gap) || 0;
     const n = sheets.length;
 
-    /* The play-again button is absolutely positioned and overlaps the
-       sheets, so it takes no layout space and doesn't need to be counted. */
     const cellByW = isColumn
       ? gameRect.width
       : (gameRect.width - gap * (n - 1)) / n;
@@ -564,7 +624,7 @@
     const btn = e.target.closest(".tab");
     if (!btn) return;
     switchTab(btn.dataset.tab);
-    sfx.tap();
+    sfx.scratch();
     if (btn.dataset.tab === "join") setTimeout(() => $("code").focus(), 60);
   });
 
@@ -624,7 +684,7 @@
     muted = !muted;
     try { localStorage.setItem(MUTE_KEY, muted ? "1" : "0"); } catch {}
     syncMute();
-    if (!muted) { audio(); sfx.tap(); }
+    if (!muted) { audio(); sfx.scratch(); }
   };
 
   document.addEventListener("visibilitychange", () => {
