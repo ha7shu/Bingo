@@ -268,7 +268,7 @@
     document.body.classList.toggle("turn-me", myTurn);
     document.body.classList.toggle("turn-them", !waiting && !finished && !myTurn);
 
-    /* scoreboard (wins this room) */
+    /* scoreboard */
     const board = $("scoreboard");
     if (!waiting && state.wins) {
       board.hidden = false;
@@ -278,7 +278,7 @@
       board.hidden = true;
     }
 
-    /* names + lines */
+    /* names + lines + wins */
     $("n1").textContent = state.names[myPlayer];
     $("n2").textContent = state.names[1 - myPlayer];
     $("l1").textContent = state.lines[myPlayer];
@@ -465,17 +465,13 @@
     const gap = parseFloat(cs.gap) || 0;
     const n = sheets.length;
 
-    // Space that one sheet gets, accounting for the play-again button
-    // between them (only when finished).
-    const extra = [...game.children].filter(c =>
-      c.classList.contains("play-again") && !c.hidden
-    ).length;
-
+    /* The play-again button is absolutely positioned and overlaps the
+       sheets, so it takes no layout space and doesn't need to be counted. */
     const cellByW = isColumn
       ? gameRect.width
-      : (gameRect.width - gap * (n + extra - 1)) / n;
+      : (gameRect.width - gap * (n - 1)) / n;
     const cellByH = isColumn
-      ? (gameRect.height - gap * (n + extra - 1)) / n
+      ? (gameRect.height - gap * (n - 1)) / n
       : gameRect.height;
 
     sheets.forEach(sheet => {
