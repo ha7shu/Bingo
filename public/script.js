@@ -29,8 +29,8 @@
   const MUTE_KEY = "bingo-muted";
   const SESSION_KEY = "bingo-session";
 
-  const CHAT_COOLDOWN = 650;   // > server's 600ms so the server never drops
-  const CHAT_SCROLL_SLACK = 60; // px from bottom to count as "at the bottom"
+  const CHAT_COOLDOWN = 650;
+  const CHAT_SCROLL_SLACK = 60;
 
   /* ============================ persistence ========================== */
   const loadSession = () => {
@@ -74,48 +74,52 @@
   }
 
   /* ------------------------------------------------------------------
-     Pencil sound — granular synthesis.
+     Pencil sound.
 
-     A real pencil on paper is a rapid series of tiny collisions between
-     graphite and paper fibres. A smooth noise bed always sounds like
-     static; here we build a buffer from many short noise grains scattered
-     along the stroke, each with its own envelope. Two strokes per tap,
-     matching the visual — crossA and crossB.
+     One continuous stroke — filtered white noise with three overlapping
+     sine waves modulating its amplitude. Those three phases (at ~22, ~51
+     and ~97 cycles across the stroke) create the irregular catch-and-slide
+     quality of graphite on paper fibre, without the discrete clicks that
+     scattered noise grains produce.
+
+     Tuned warm: highpass at 500Hz cuts desk rumble, a soft presence peak
+     at 1.6kHz gives the graphite body, and a 4.5kHz lowpass keeps it from
+     sounding digital.
      ------------------------------------------------------------------ */
-  function pencilStroke(delay = 0) {
+  function pencil() {
     const a = audio(); if (!a || muted) return;
-    const t = a.currentTime + delay;
-    const dur = 0.10 + Math.random() * 0.045;
+    const t = a.currentTime;
+    const dur = 0.10 + Math.random() * 0.035;
     const frames = Math.max(1, Math.floor(a.sampleRate * dur));
     const buf = a.createBuffer(1, frames, a.sampleRate);
     const d = buf.getChannelData(0);
 
-    // Base noise bed — the continuous hiss of the pencil sliding.
+    // Random phases so the wobble never repeats identically.
+    const m1 = Math.random() * Math.PI * 2;
+    const m2 = Math.random() * Math.PI * 2;
+    const m3 = Math.random() * Math.PI * 2;
+    const r1 = 20 + Math.random() * 6;
+    const r2 = 47 + Math.random() * 10;
+    const r3 = 90 + Math.random() * 20;
+
     for (let i = 0; i < frames; i++) {
       const p = i / frames;
-      const env = p < 0.04
-        ? p / 0.04
-        : Math.pow(1 - (p - 0.04) / 0.96, 1.7);
-      d[i] = (Math.random() * 2 - 1) * env * 0.35;
+      // Sharp attack, gentle decay — a quick mark, not a slow rub.
+      const env = Math.min(1, p * 12) * Math.pow(1 - p, 1.4);
+
+      // Texture — the "catching" of pencil on paper.
+      const wobble =
+        0.55 +
+        0.20 * Math.sin(p * r1 + m1) +
+        0.15 * Math.sin(p * r2 + m2) +
+        0.10 * Math.sin(p * r3 + m3);
+
+      d[i] = (Math.random() * 2 - 1) * env * wobble;
     }
 
-    // Scattered grains — the paper catching and releasing.
-    const grains = 18 + Math.floor(Math.random() * 18);
-    for (let g = 0; g < grains; g++) {
-      const at = Math.floor(Math.random() * frames * 0.88);
-      const len = 6 + Math.floor(Math.random() * 22);
-      const amp = 0.25 + Math.random() * 0.55;
-      const bright = 0.7 + Math.random() * 0.6;
-      for (let i = 0; i < len && at + i < frames; i++) {
-        const gp = i / len;
-        const gEnv = Math.pow(1 - gp, 2.4);
-        d[at + i] += (Math.random() * 2 - 1) * gEnv * amp * bright;
-      }
-    }
-
-    // Soft-clip so loud grains don't crack.
+    // Soft clip — a natural ceiling, not a hard limit.
     for (let i = 0; i < frames; i++) {
-      d[i] = Math.tanh(d[i] * 1.4) * 0.85;
+      d[i] = Math.tanh(d[i] * 1.15) * 0.75;
     }
 
     const src = a.createBufferSource();
@@ -123,42 +127,31 @@
 
     const hp = a.createBiquadFilter();
     hp.type = "highpass";
-    hp.frequency.value = 800;
+    hp.frequency.value = 500;
     hp.Q.value = 0.6;
-
-    const bp = a.createBiquadFilter();
-    bp.type = "bandpass";
-    bp.frequency.value = 2400 + Math.random() * 500;
-    bp.Q.value = 0.65;
-
-    const lp = a.createBiquadFilter();
-    lp.type = "lowpass";
-    lp.frequency.value = 6200;
-    lp.Q.value = 0.7;
 
     const peak = a.createBiquadFilter();
     peak.type = "peaking";
-    peak.frequency.value = 3200 + Math.random() * 400;
-    peak.Q.value = 1.1;
-    peak.gain.value = 4.5;
+    peak.frequency.value = 1600 + Math.random() * 300;
+    peak.Q.value = 1.0;
+    peak.gain.value = 3;
+
+    const lp = a.createBiquadFilter();
+    lp.type = "lowpass";
+    lp.frequency.value = 4500;
+    lp.Q.value = 0.7;
 
     const gain = a.createGain();
-    gain.gain.value = 0.32;
+    gain.gain.value = 0.38;
 
     src.connect(hp);
-    hp.connect(bp);
-    bp.connect(lp);
-    lp.connect(peak);
-    peak.connect(gain);
+    hp.connect(peak);
+    peak.connect(lp);
+    lp.connect(gain);
     gain.connect(a.destination);
 
     src.start(t);
     src.stop(t + dur + 0.02);
-  }
-
-  function pencil() {
-    pencilStroke(0);
-    pencilStroke(0.12 + Math.random() * 0.03);
   }
 
   const C4 = 261.63, D4 = 293.66, E4 = 329.63, G4 = 392, A4 = 440;
@@ -286,7 +279,6 @@
     const log = $("chatLog");
     if (!log) return;
 
-    // If the reader has scrolled up to read history, don't yank them down.
     const nearBottom =
       log.scrollHeight - log.scrollTop - log.clientHeight < CHAT_SCROLL_SLACK;
 
@@ -296,7 +288,6 @@
 
     const bubble = document.createElement("div");
     bubble.className = "chat-bubble";
-    // Emoji-only messages render large without a bubble.
     const isEmoji = text.length <= 4 &&
       /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u.test(text);
     if (isEmoji) bubble.classList.add("emoji");
@@ -311,7 +302,6 @@
     wrap.appendChild(bubble);
     log.appendChild(wrap);
 
-    // Trim old messages if the DOM gets long — history lives on the server.
     while (log.children.length > 200) log.removeChild(log.firstChild);
 
     if (animate && nearBottom) scrollChatToBottom();
@@ -361,12 +351,10 @@
       btn.addEventListener("click", () => sendChat(btn.dataset.text || btn.textContent));
     });
 
-    // Escape closes the panel.
     document.addEventListener("keydown", e => {
       if (e.key === "Escape" && chatOpen) setChatOpen(false);
     });
 
-    // Click outside closes the panel — but not clicks on the panel or toggle.
     document.addEventListener("pointerdown", e => {
       if (!chatOpen) return;
       const panel = $("chatPanel");
@@ -457,7 +445,6 @@
         trackFresh(prev);
         render();
 
-        // Full chat sync when the count differs (reconnect, prune, first join).
         const serverChat = state.chat || [];
         if (serverChat.length !== renderedChatCount) {
           renderFullChat(serverChat);
@@ -480,6 +467,7 @@
     $("lobby").hidden = true;
     $("game").hidden = false;
 
+    // Server confirmed the optimistic cut — release the lock.
     if (pendingN != null && state.cut.includes(pendingN)) pendingN = null;
 
     const waiting = !(state.playersConnected[0] && state.playersConnected[1]);
@@ -514,13 +502,13 @@
     document.body.classList.toggle("turn-me", myTurn);
     document.body.classList.toggle("turn-them", !waiting && !finished && !myTurn);
 
-    const board = $("scoreboard");
+    const scoreboard = $("scoreboard");
     if (!waiting && state.wins) {
-      board.hidden = false;
+      scoreboard.hidden = false;
       $("sbMeWins").textContent = state.wins[myPlayer];
       $("sbThemWins").textContent = state.wins[1 - myPlayer];
     } else {
-      board.hidden = true;
+      scoreboard.hidden = true;
     }
 
     $("n1").textContent = state.names[myPlayer];
@@ -539,16 +527,24 @@
 
     const myBoard = state.boards[myPlayer];
     const oppBoard = state.boards[1 - myPlayer];
-    const cutSet = new Set(state.cut);
+    const serverCut = new Set(state.cut);
 
-    const myLines = computeLines(myBoard, cutSet);
-    const oppLines = (finished && oppBoard) ? computeLines(oppBoard, cutSet) : [];
+    // Optimistic cut-set for OUR board only — as soon as we tap, any line
+    // this call would complete is drawn locally, without waiting for the
+    // server round-trip. The server echo clears pendingN and the local set
+    // becomes identical to the confirmed one.
+    const myCut = pendingN != null && !serverCut.has(pendingN)
+      ? new Set([...state.cut, pendingN])
+      : serverCut;
+
+    const myLines = computeLines(myBoard, myCut);
+    const oppLines = (finished && oppBoard) ? computeLines(oppBoard, serverCut) : [];
 
     const myPrev = firstState ? new Set(myLines.map(l => l.key)) : prevLineKeys[myPlayer];
     const oppPrev = firstState ? new Set(oppLines.map(l => l.key)) : prevLineKeys[1 - myPlayer];
 
-    renderBoard($("board1"), myBoard, true);
-    renderBoard($("board2"), oppBoard || Array(25).fill(""), false);
+    renderBoard($("board1"), myBoard, true, pendingN != null ? new Set([...serverCut, pendingN]) : serverCut);
+    renderBoard($("board2"), oppBoard || Array(25).fill(""), false, serverCut);
     renderStrikes($("strikes1"), myLines, myPrev);
     renderStrikes($("strikes2"), oppLines, oppPrev);
 
@@ -575,7 +571,6 @@
     scheduleBoardFit();
   }
 
-  /* Fires the win chime + confetti exactly once per finish. */
   let _wasFinished = false;
   function render() {
     baseRender();
@@ -591,8 +586,7 @@
     });
   }
 
-  function renderBoard(el, board, isOwn) {
-    const cut = new Set(state.cut);
+  function renderBoard(el, board, isOwn, cutSet) {
     const waiting = !(state.playersConnected[0] && state.playersConnected[1]);
     const myTurn = isOwn && !waiting && myPlayer === state.turn && !state.finished && pendingN == null;
 
@@ -619,7 +613,7 @@
     board.forEach((n, i) => {
       const b = el.children[i];
       const num = b.firstChild;
-      const isCut = cut.has(n);
+      const isCut = cutSet.has(n);
 
       let cls = "cell";
       if (isCut) cls += " cut";
@@ -639,7 +633,9 @@
         if (!myTurn || isCut || pendingN != null) return;
         sfx.scratch();
         pendingN = n;
-        b.classList.add("pending");
+        // Immediate visual: show the cut AND any line it completes right
+        // away. The server round-trip just confirms it.
+        render();
         send({ type: "call", number: n });
       };
     });
