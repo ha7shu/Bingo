@@ -60,7 +60,6 @@ input {
   font-family: inherit
 }
 
-/* iOS Safari refuses text entry in inputs under user-select:none */
 input,
 .inv-code,
 .inv-link,
@@ -766,6 +765,11 @@ body.turn-them .sheet.theirs .sheet-owner {
   width: 100%;
   height: 100%;
   transition: color .18s ease, opacity .18s ease;
+}
+
+/* While the intro roll is running, the .num text is left to the animation. */
+.cell .num.rolling {
+  color: var(--ink-3);
 }
 
 .cell:not(:disabled):hover {
@@ -1534,12 +1538,6 @@ body.game-active .chat-toggle {
 /* ==========================================================================
    RESPONSIVE
    ========================================================================== */
-@media (max-width: 1100px) {
-  body.game-active .page {
-    padding-bottom: calc(66px + env(safe-area-inset-bottom, 0px));
-  }
-}
-
 @media (max-width: 900px) {
   .tb-tagline {
     display: none

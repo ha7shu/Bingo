@@ -21,6 +21,10 @@
   let lastTurnAnnounced = null;
   let pendingN = null;
 
+  // Number-roll intro: fire once per fresh board.
+  let shouldRoll = false;
+  let lastEventSeq = -1;
+
   let chatOpen = false;
   let unread = 0;
   let renderedChatCount = 0;
@@ -30,11 +34,9 @@
   const letters = ["B", "I", "N", "G", "O"];
   const reduceMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-  // Restart a CSS animation on an element that already carries the class.
   const retrigger = (el, cls) => {
     el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls);
   };
-  // Update a counter and give it a small "ink bump" when the value changes.
   function setNum(el, v) {
     const s = String(v);
     if (el.textContent === s) return;
@@ -90,10 +92,6 @@
     o.start(t); o.stop(t + dur + .08);
   }
 
-  /* ------------------------------------------------------------------
-     Pencil on paper — friction model.
-     (unchanged from original)
-     ------------------------------------------------------------------ */
   function pencil() {
     const a = audio(); if (!a || muted) return;
     const t = a.currentTime;
@@ -176,7 +174,6 @@
       tone(A5, .55, 1.1, "sine", .09);
     },
     lose() { [G4, E4, D4, C4].forEach((f, i) => tone(f, i * .16, .5, "sine", .09)); },
-    // Neutral, unresolved cadence — nobody won, nobody lost.
     draw() { [E5, C5, A4].forEach((f, i) => tone(f, i * .14, .6, "sine", .08)); }
   };
 
@@ -463,6 +460,14 @@
       if (m.type === "state") {
         const prev = state;
         state = m;
+
+        // A fresh board ships with n === null: seq 0 on first state, or a
+        // restart event. Any state carrying a real number is a call — no roll.
+        if (state.event && state.event.n === null && state.event.seq !== lastEventSeq) {
+          shouldRoll = true;
+        }
+        if (state.event) lastEventSeq = state.event.seq;
+
         trackFresh(prev);
         render();
 
@@ -567,6 +572,15 @@
 
     renderBoard($("board1"), myBoard, true, myCut);
     renderBoard($("board2"), oppBoard || Array(25).fill(""), false, serverCut);
+
+    // Fresh board → roll the numbers in. Guarded so a mid-game re-render
+    // (a call, a reconnect) never re-triggers it.
+    if (shouldRoll) {
+      shouldRoll = false;
+      rollBoardNumbers($("board1"));
+      if (state.boards[1 - myPlayer]) rollBoardNumbers($("board2"));
+    }
+
     renderStrikes($("strikes1"), myLines, myPrev);
     renderStrikes($("strikes2"), oppLines, oppPrev);
 
@@ -682,8 +696,13 @@
       if (isCut && n === freshN) cls += " fresh";
       if (b.className !== cls) b.className = cls;
 
+      // While the intro roll is running, leave the displayed text alone —
+      // the true value is still written to the DOM by rollBoardNumbers()
+      // when the animation finishes. Game state is unaffected.
       const txt = String(n);
-      if (num.textContent !== txt) num.textContent = txt;
+      if (!num.classList.contains("rolling") && num.textContent !== txt) {
+        num.textContent = txt;
+      }
 
       const label = `${n}, ${isCut ? "crossed off" : "uncut"}${isOwn && !isCut && myTurn ? ", press to call" : ""}`;
       if (b.getAttribute("aria-label") !== label) b.setAttribute("aria-label", label);
@@ -744,6 +763,55 @@
     else if (e.key === "Home") next = idx - c;
     else if (e.key === "End") next = idx - c + 4;
     if (next >= 0) { e.preventDefault(); cells[next].focus(); }
+  }
+
+  /* ======================= number roll animation =====================
+     When a fresh board appears (first join or a restart), each cell
+     flickers through random numbers and then settles on its true value.
+     A `.rolling` class on the .num span tells renderBoard() not to
+     overwrite the text while the animation runs — the underlying number
+     the game logic uses is never touched. Reduced-motion skips it.
+
+     Settle times run from roughly 1.24 s (top-left) up to ~1.77 s
+     (bottom-right), i.e. about one second longer than the earlier
+     0.24–0.77 s schedule. The flicker interval is unchanged.
+     ================================================================== */
+  function rollBoardNumbers(boardEl) {
+    if (!boardEl) return;
+    if (reduceMotion()) return;
+    const nums = [...boardEl.querySelectorAll(".cell .num")];
+    if (!nums.length) return;
+
+    const finals = nums.map(n => n.textContent);
+    const start = performance.now();
+
+    // Stagger settle times from the top-left corner so the board "fills in".
+    const settleAt = nums.map((_, i) => {
+      const col = i % 5, row = Math.floor(i / 5);
+      return 480 + (col + row) * 55 + Math.random() * 90;
+    });
+
+    nums.forEach(n => n.classList.add("rolling"));
+
+    let lastTick = -1;
+    function step(now) {
+      const t = now - start;
+      const tick = t - lastTick >= 65;
+      let pending = false;
+
+      nums.forEach((el, i) => {
+        if (t >= settleAt[i]) {
+          if (el.textContent !== finals[i]) el.textContent = finals[i];
+        } else {
+          pending = true;
+          if (tick) el.textContent = String(1 + Math.floor(Math.random() * 25));
+        }
+      });
+      if (tick) lastTick = t;
+      if (pending) requestAnimationFrame(step);
+      else nums.forEach(n => n.classList.remove("rolling"));
+    }
+    requestAnimationFrame(step);
   }
 
   /* ========================== board fitting ========================== */
