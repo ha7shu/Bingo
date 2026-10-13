@@ -92,22 +92,7 @@
 
   /* ------------------------------------------------------------------
      Pencil on paper — friction model.
-
-     Real graphite on paper is a stick-slip process: the tip catches on a
-     paper fibre, builds tension, then releases. That manifests as a short
-     burst of broadband noise whose brightness drifts downward as the tip
-     drags. We model that directly:
-
-       source  →  white noise buffer, amplitude-modulated with an irregular
-                  envelope built from three low-frequency sine waves
-       bandpass →  centre starts around 2.6kHz, drops to ~1.6kHz over the
-                  stroke (the "drag-down" of graphite)
-       highpass →  cuts desk rumble
-       lowpass  →  tames the very top end so it doesn't read as hiss
-       gain     →  slow attack (25ms), gentle decay over 300-450ms
-
-     Duration is randomised 0.28–0.42s — long enough to sound like a stroke,
-     short enough to fire once per tap without overlapping the next.
+     (unchanged from original)
      ------------------------------------------------------------------ */
   function pencil() {
     const a = audio(); if (!a || muted) return;
@@ -118,14 +103,11 @@
     const buf = a.createBuffer(1, frames, a.sampleRate);
     const d = buf.getChannelData(0);
 
-    // Random phases so the texture never repeats.
     const p1 = Math.random() * Math.PI * 2;
     const p2 = Math.random() * Math.PI * 2;
     const p3 = Math.random() * Math.PI * 2;
     const p4 = Math.random() * Math.PI * 2;
 
-    // The three modulation rates are deliberately non-harmonic — that's what
-    // makes the texture feel organic instead of like a tremolo.
     const r1 = 30 + Math.random() * 12;
     const r2 = 71 + Math.random() * 18;
     const r3 = 137 + Math.random() * 30;
@@ -133,32 +115,20 @@
 
     for (let i = 0; i < frames; i++) {
       const p = i / frames;
-
-      // Slow attack (0–8%), long taper to the end. No click at the start.
-      const env = p < 0.08
-        ? p / 0.08
-        : Math.pow(1 - (p - 0.08) / 0.92, 1.15);
-
-      // The catch-and-slide texture.
+      const env = p < 0.08 ? p / 0.08 : Math.pow(1 - (p - 0.08) / 0.92, 1.15);
       const wobble =
         0.55 +
         0.18 * Math.sin(p * r1 + p1) +
         0.13 * Math.sin(p * r2 + p2) +
         0.09 * Math.sin(p * r3 + p3) +
         0.05 * Math.sin(p * r4 + p4);
-
       d[i] = (Math.random() * 2 - 1) * env * wobble;
     }
-
-    // Gentle soft-clip so transient noise peaks don't crack.
-    for (let i = 0; i < frames; i++) {
-      d[i] = Math.tanh(d[i] * 1.1) * 0.7;
-    }
+    for (let i = 0; i < frames; i++) d[i] = Math.tanh(d[i] * 1.1) * 0.7;
 
     const src = a.createBufferSource();
     src.buffer = buf;
 
-    // Bandpass whose centre drifts downward — the "drag" of graphite.
     const bp = a.createBiquadFilter();
     bp.type = "bandpass";
     bp.Q.value = 1.4;
@@ -179,18 +149,11 @@
 
     const g = a.createGain();
     g.gain.setValueAtTime(0.0001, t);
-    // 25ms attack, then a slow taper that hands off to the buffer envelope.
     g.gain.exponentialRampToValueAtTime(0.42, t + 0.025);
     g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
 
-    src.connect(hp);
-    hp.connect(bp);
-    bp.connect(lp);
-    lp.connect(g);
-    g.connect(a.destination);
-
-    src.start(t);
-    src.stop(t + dur + 0.03);
+    src.connect(hp); hp.connect(bp); bp.connect(lp); lp.connect(g); g.connect(a.destination);
+    src.start(t); src.stop(t + dur + 0.03);
   }
 
   const C4 = 261.63, D4 = 293.66, E4 = 329.63, G4 = 392, A4 = 440;
@@ -212,7 +175,9 @@
       [C5, E5, G5, C6].forEach((f, i) => tone(f, i * .13, .55, "sine", .1));
       tone(A5, .55, 1.1, "sine", .09);
     },
-    lose() { [G4, E4, D4, C4].forEach((f, i) => tone(f, i * .16, .5, "sine", .09)); }
+    lose() { [G4, E4, D4, C4].forEach((f, i) => tone(f, i * .16, .5, "sine", .09)); },
+    // Neutral, unresolved cadence — nobody won, nobody lost.
+    draw() { [E5, C5, A4].forEach((f, i) => tone(f, i * .14, .6, "sine", .08)); }
   };
 
   const buzz = p => { try { if (!muted && navigator.vibrate) navigator.vibrate(p); } catch { } };
@@ -264,17 +229,20 @@
 
     const myDelta = state.lines[myPlayer] - prev.lines[myPlayer];
     const oppDelta = state.lines[1 - myPlayer] - prev.lines[1 - myPlayer];
+    const drew = state.finished && state.winner == null && !prev.finished;
 
     if (myDelta > 0) {
-      toast(`You completed a line — ${state.lines[myPlayer]}/5`);
+      if (!drew) toast(`You completed a line — ${state.lines[myPlayer]}/5`);
       sfx.line(myDelta);
       buzz([40, 30, 60]);
     } else if (oppDelta > 0) {
-      toast(`${state.names[1 - myPlayer]} completed a line — ${state.lines[1 - myPlayer]}/5`);
+      if (!drew) toast(`${state.names[1 - myPlayer]} completed a line — ${state.lines[1 - myPlayer]}/5`);
       sfx.oppLine();
     } else if (ev.n != null && ev.by !== myPlayer) {
       sfx.scratch();
     }
+
+    if (drew) toast("It's a draw — both sheets reached five lines");
 
     if (state.turn === myPlayer && prev.turn !== myPlayer && !state.finished) {
       setTimeout(() => sfx.turn(), 260);
@@ -432,7 +400,6 @@
     };
 
     ws.onclose = () => {
-      // A call that never reached the server must not leave the UI stuck on "Calling…".
       if (pendingN != null) { pendingN = null; if (state) render(); }
       if (leaving) return;
       if (!offlineShown) { offlineShown = true; toast("Connection lost — reconnecting…"); }
@@ -440,7 +407,7 @@
       reconnectDelay = Math.min(15000, Math.round(reconnectDelay * 1.7));
       setTimeout(connect, d);
     };
-    ws.onerror = () => { };   // always followed by onclose, which handles the retry
+    ws.onerror = () => { };
 
     ws.onmessage = e => {
       let m;
@@ -455,7 +422,6 @@
             clearSession();
             $("resumeChip").hidden = true;
             toast("That game is no longer available.");
-            // Don't leave a dead board on screen after a server restart.
             if (state) { leaving = true; setTimeout(() => { location.href = location.pathname; }, 1400); }
           } else {
             toast(m.message);
@@ -526,14 +492,14 @@
 
     const waiting = !(state.playersConnected[0] && state.playersConnected[1]);
     const finished = state.finished;
+    const hasWinner = state.winner === 0 || state.winner === 1;
     const myTurn = !waiting && !finished && state.turn === myPlayer && pendingN == null;
 
-    const note = $("turnNote");
     let noteState = "idle";
     let noteText = "";
     if (finished) {
       noteState = "ended";
-      noteText = `${state.names[state.winner]} wins`;
+      noteText = hasWinner ? `${state.names[state.winner]} wins` : "It's a draw";
     } else if (waiting && state.started) {
       noteState = "waiting";
       noteText = "Opponent disconnected — waiting to reconnect";
@@ -550,15 +516,12 @@
       noteState = "theirs";
       noteText = `${state.names[state.turn]} is choosing…`;
     }
-    note.dataset.state = noteState;
     $("turnBanner").dataset.state = noteState;
     if (noteText !== lastNoteText) {
       lastNoteText = noteText;
-      for (const id of ["turnText", "turnBannerText"]) {
-        const el = $(id);
-        el.textContent = noteText;
-        if (!firstState) retrigger(el, "swap");
-      }
+      const bannerText = $("turnBannerText");
+      bannerText.textContent = noteText;
+      if (!firstState) retrigger(bannerText, "swap");
     }
     renderFeed();
 
@@ -611,8 +574,9 @@
     prevLineKeys[1 - myPlayer] = new Set(oppLines.map(l => l.key));
     firstState = false;
 
-    $("sheet1").classList.toggle("winner", finished && state.winner === myPlayer);
-    $("sheet2").classList.toggle("winner", finished && state.winner !== myPlayer);
+    // A draw gets no winner stamp on either sheet.
+    $("sheet1").classList.toggle("winner", finished && hasWinner && state.winner === myPlayer);
+    $("sheet2").classList.toggle("winner", finished && hasWinner && state.winner !== myPlayer);
     $("cover2").classList.toggle("lifted", finished);
 
     $("game").classList.toggle("finished", finished);
@@ -665,7 +629,7 @@
 
   let _wasFinished = false;
   function render() {
-    const initial = firstState;   // don't replay the fanfare when reloading a finished round
+    const initial = firstState;
     baseRender();
     const isFinished = !!(state && state.finished);
     if (isFinished && !_wasFinished && !initial) celebrate();
@@ -727,7 +691,6 @@
       b.disabled = !isOwn || !myTurn;
       b.onclick = () => {
         if (!myTurn || isCut || pendingN != null) return;
-        // Only mark optimistically if the message really went out.
         if (!send({ type: "call", number: n })) return;
         sfx.scratch();
         pendingN = n;
@@ -809,7 +772,6 @@
 
     let usableH = game.clientHeight - padV;
     if (isColumn) {
-      // The opponent progress bar lives in the same column as the sheets.
       const bar = $("oppBar");
       if (bar && bar.offsetParent !== null) usableH -= bar.offsetHeight + gap;
       const feed = $("callFeed");
@@ -839,17 +801,12 @@
       }
 
       const availH = cellByH - pT - pB - chrome;
-      // Use the sheet's real rendered width, not the container's: the sheet is
-      // capped by CSS (min(48vw, 380px) etc.) and the board must never exceed it.
       const availW = Math.max(0, sheet.clientWidth - pL - pR);
-      // In the stacked mobile layout the game area scrolls, so keep boards
-      // readable instead of squeezing them when both sheets show at once.
       const minSize = isColumn ? Math.min(availW, 230) : Math.min(availW, 100);
       const size = Math.floor(Math.min(availW, Math.max(availH, minSize)));
 
       fits.push([wrap, size]);
     });
-    // Side by side: keep both boards the same size even though only mine has the banner.
     const common = isColumn ? null : Math.min(...fits.map(f => f[1]));
     fits.forEach(([wrap, s]) => {
       const px = (common ?? s) + "px";
@@ -860,7 +817,6 @@
     });
   }
 
-  /* Debounce resize so a window drag doesn't thrash the layout. */
   let resizeTimer = null;
   function onResize() {
     clearTimeout(resizeTimer);
@@ -868,11 +824,16 @@
   }
   window.addEventListener("resize", onResize);
   window.addEventListener("orientationchange", onResize);
-  // Catches changes a window "resize" event misses (mobile URL bar, keyboard, panel toggles).
   if ("ResizeObserver" in window) new ResizeObserver(scheduleBoardFit).observe($("game"));
 
   /* ============================== win ================================ */
   function celebrate() {
+    // Draw: no winner, no confetti, no defeat jingle — just a neutral tone.
+    if (state.winner !== 0 && state.winner !== 1) {
+      sfx.draw();
+      buzz([100, 60, 100]);
+      return;
+    }
     const me = state.winner === myPlayer;
     me ? sfx.win() : sfx.lose();
     buzz(me ? [80, 50, 80, 50, 200] : [200]);
@@ -914,7 +875,6 @@
     const urlRoom = (new URLSearchParams(location.search).get("room") || "")
       .toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 6);
     const s = loadSession();
-    // Opened someone else's invite while holding a live seat elsewhere: offer a way back.
     if (s && s.code && s.token && urlRoom && urlRoom !== s.code) {
       $("resumeCode").textContent = s.code;
       $("resumeChip").hidden = false;

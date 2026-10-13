@@ -12,20 +12,16 @@ const PORT = Number(process.env.PORT) || 10000;
 const PUBLIC_DIR = path.join(__dirname, "public");
 const STATE_FILE = process.env.STATE_FILE || path.join(__dirname, "rooms.json");
 
-// Extra origins allowed to open a WebSocket (comma separated, e.g. a custom domain).
-// The request's own Host is always allowed.
 const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || "")
   .split(",").map(s => s.trim().toLowerCase()).filter(Boolean);
 
-// How many proxies append to X-Forwarded-For in front of this app.
-// Render alone = 1. Cloudflare in front of Render = 2.
 const PROXY_HOPS = Math.max(0, Number(process.env.PROXY_HOPS ?? 1));
 
 const ROOM_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const ROOM_TTL = 30 * 60 * 1000;
 const MAX_ROOMS = 5000;
 
-const MSG_LIMIT = 40;            // messages per window, per socket
+const MSG_LIMIT = 40;
 const MSG_WINDOW = 5000;
 const CHAT_COOLDOWN = 600;
 const CHAT_MAX = 100;
@@ -33,8 +29,8 @@ const CHAT_LEN = 80;
 const NAME_LEN = 20;
 
 const MAX_CONN_PER_IP = 8;
-const CREATE_LIMIT = { max: 10, window: 10 * 60 * 1000 };   // rooms created per IP
-const GUESS_LIMIT = { max: 20, window: 10 * 60 * 1000 };    // failed join/rejoin per IP
+const CREATE_LIMIT = { max: 10, window: 10 * 60 * 1000 };
+const GUESS_LIMIT = { max: 20, window: 10 * 60 * 1000 };
 
 const SAVE_EVERY = 30_000;
 const SAVE_DEBOUNCE = 1_000;
@@ -68,7 +64,6 @@ function shuffle(a) {
 }
 const newBoard = () => shuffle(Array.from({ length: 25 }, (_, i) => i + 1));
 
-// Tokens are only ever stored hashed, so a leaked rooms.json can't be replayed.
 const newToken = () => crypto.randomBytes(24).toString("hex");
 const hashToken = t => crypto.createHash("sha256").update(String(t)).digest("hex");
 const tokenMatches = (stored, presented) => {
@@ -83,14 +78,12 @@ const findSlot = (room, token) => {
   return hit;
 };
 
-// Strip control, zero-width and bidi-override characters; collapse whitespace.
 const INVISIBLE = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g;
 function clean(value, max) {
   const s = String(value ?? "").normalize("NFC").replace(INVISIBLE, " ").replace(/\s+/g, " ").trim();
   return Array.from(s).slice(0, max).join("").trim();
 }
 
-/* ---- tiny sliding-window counters keyed by IP ---- */
 const buckets = new Map();
 function hit(kind, ip, { max, window }) {
   const key = kind + "|" + ip;
@@ -155,7 +148,6 @@ app.use((req, res, next) =>
 
 app.get("/healthz", (_req, res) => res.set("Cache-Control", "no-store").json({ ok: true }));
 
-// Only the public/ folder is served — never the project root (server.js, rooms.json).
 app.use(express.static(PUBLIC_DIR, { dotfiles: "ignore", index: "index.html", fallthrough: true }));
 app.use((_req, res) => res.status(404).type("text/plain").send("Not found"));
 
@@ -164,7 +156,7 @@ const server = http.createServer(app);
 /* --------------------------- origin / abuse guard -------------------- */
 function originAllowed(req) {
   const origin = String(req.headers.origin || "").toLowerCase();
-  if (!origin) return false;                       // browsers always send one
+  if (!origin) return false;
   if (ALLOWED_ORIGINS.includes(origin)) return true;
   try { return new URL(origin).host === String(req.headers.host || "").toLowerCase(); }
   catch { return false; }
@@ -243,7 +235,6 @@ function loadState() {
         Array.isArray(r.boards) && r.boards.length === 2 && r.boards.every(isPerm) &&
         Array.isArray(r.tokens) && r.tokens.length === 2;
       if (!valid) continue;
-      // Never trust the snapshot's shape: a damaged file must not crash clients.
       r.code = code;
       r.connected = [null, null];
       r.names = Array.isArray(r.names) && r.names.length === 2
@@ -255,6 +246,7 @@ function loadState() {
       r.starter = r.starter === 1 ? 1 : 0;
       r.started = !!r.started;
       r.finished = !!r.finished;
+      // A finished room may legitimately have no winner (a draw) — keep null.
       r.winner = r.finished && (r.winner === 0 || r.winner === 1) ? r.winner : null;
       r.wins = Array.isArray(r.wins) && r.wins.length === 2
         ? r.wins.map(w => (Number.isInteger(w) && w > 0 ? w : 0)) : [0, 0];
@@ -267,9 +259,7 @@ function loadState() {
       r.event = r.event && Number.isInteger(r.event.seq)
         ? r.event : { seq: 0, n: null, by: null, gained: [0, 0] };
       recompute(r);
-      // Older snapshots stored raw tokens; hashing them keeps existing sessions valid.
       r.tokens = r.tokens.map(t => (t && t.length !== 64 ? hashToken(t) : t));
-      // Otherwise a restored room with nobody in it would never expire.
       r.emptiedAt = r.emptiedAt || Date.now();
       rooms.set(code, r);
     }
@@ -324,7 +314,6 @@ function recompute(room) {
   return before;
 }
 
-// Opponent's board is withheld until the round ends. Tokens are never sent.
 function publicState(room, viewer) {
   return {
     type: "state",
@@ -366,7 +355,7 @@ wss.on("connection", (ws, req) => {
   ws.on("message", (raw, isBinary) => {
     if (isBinary) return;
     if (!rateOk(ws)) {
-      if (ws.msgCount > MSG_LIMIT * 3) return ws.terminate();   // persistent flooder
+      if (ws.msgCount > MSG_LIMIT * 3) return ws.terminate();
       return error(ws, "Too many messages. Slow down.");
     }
 
@@ -401,7 +390,6 @@ wss.on("connection", (ws, req) => {
       if (blocked("guess", ip, GUESS_LIMIT)) return error(ws, "Too many attempts. Try again later.");
       const code = String(msg.code || "").trim().toUpperCase().slice(0, 6);
       const found = rooms.get(code);
-      // One generic message for "no such room" and "room full" so codes can't be probed.
       if (!found) { hit("guess", ip, GUESS_LIMIT); return error(ws, "Room not found. Check the code."); }
       const slot = found.tokens[0] === null ? 0 : found.tokens[1] === null ? 1 : -1;
       if (slot === -1 || found.connected[slot]) { hit("guess", ip, GUESS_LIMIT); return error(ws, "Room not found. Check the code."); }
@@ -481,13 +469,23 @@ wss.on("connection", (ws, req) => {
       room.event = { seq: room.event.seq + 1, n, by: player, gained: room.lines.map((l, i) => l - before[i]) };
       room.started = true;
 
-      if (room.lines[0] >= 5 || room.lines[1] >= 5) {
+      const p0Won = room.lines[0] >= 5;
+      const p1Won = room.lines[1] >= 5;
+
+      if (p0Won || p1Won) {
         room.finished = true;
-        room.winner = room.lines[player] >= 5 ? player : 1 - player;
-        room.wins[room.winner] += 1;
+        if (p0Won && p1Won) {
+          // Both sheets crossed the fifth line on the same call — draw.
+          room.winner = null;
+          // No wins increment for a draw.
+        } else {
+          room.winner = p0Won ? 0 : 1;
+          room.wins[room.winner] += 1;
+        }
       } else {
         room.turn = 1 - player;
       }
+
       broadcast(room);
       saveState();
       return;
@@ -495,8 +493,7 @@ wss.on("connection", (ws, req) => {
 
     /* -------- restart -------- */
     if (msg.type === "restart") {
-      // Without this check either player could wipe a game in progress.
-      if (!room.finished) return;   // both players pressing at once: the second press is a no-op
+      if (!room.finished) return;
       if (!(room.connected[0] && room.connected[1])) return error(ws, "Wait for your friend to join.");
       room.boards = [newBoard(), newBoard()];
       room.cut = [];
@@ -554,14 +551,11 @@ process.on("SIGTERM", shutdown);
 process.on("unhandledRejection", e => console.warn("unhandledRejection:", e && e.message));
 process.on("uncaughtException", e => { console.error("uncaughtException:", e); shutdown(); });
 
-// Disable Nagle's algorithm so small WebSocket frames aren't delayed.
 server.on("connection", socket => socket.setNoDelay(true));
 
-// Render's load balancer idles at 60s; keep ours longer to avoid sporadic 502s.
 server.keepAliveTimeout = 65_000;
 server.headersTimeout = 66_000;
 
-// Must run after every helper above is initialised (recompute uses getBingoProgress).
 loadState();
 
 server.listen(PORT, "0.0.0.0", () => {
