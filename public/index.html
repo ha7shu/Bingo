@@ -1,245 +1,264 @@
 <!doctype html>
 <html lang="en">
+
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#16130f">
-<title>BINGO — Two sheets, one game</title>
+  <meta charset="utf-8">
+  <meta name="viewport"
+    content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+  <meta name="referrer" content="no-referrer">
+  <meta name="theme-color" content="#16130f">
+  <link rel="icon"
+    href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%23f8f2e2'/%3E%3Ccircle cx='32' cy='32' r='21' fill='none' stroke='%23c4342a' stroke-width='5'/%3E%3C/svg%3E">
+  <title>BINGO — Two sheets, one game</title>
 
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Caveat:wght@500;600;700&family=Fraunces:opsz,wght@9..144,400;9..144,600;9..144,700;9..144,900&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link
+    href="https://fonts.googleapis.com/css2?family=Caveat:wght@500;600;700&family=Fraunces:opsz,wght@9..144,400;9..144,600;9..144,700;9..144,900&family=Inter:wght@400;500;600;700&display=swap"
+    rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
 </head>
+
 <body>
-<div class="page">
+  <div class="page">
 
-  <!-- ============ TOPBAR ============ -->
-  <header class="topbar">
-    <div class="tb-left">
-      <span class="wordmark">BINGO</span>
-      <span class="tb-tagline">two sheets · one pen · first to five</span>
-      <div class="scoreboard" id="scoreboard" hidden title="Wins this room">
-        <span class="sb-me"><b id="sbMeWins">0</b></span>
-        <span class="sb-dash">–</span>
-        <span class="sb-them"><b id="sbThemWins">0</b></span>
+    <!-- ============ TOPBAR ============ -->
+    <header class="topbar">
+      <div class="tb-left">
+        <span class="wordmark">BINGO</span>
+        <span class="tb-tagline">two sheets · one pen · first to five</span>
+        <div class="scoreboard" id="scoreboard" hidden title="Wins this room">
+          <span class="sb-me"><b id="sbMeWins">0</b></span>
+          <span class="sb-dash">–</span>
+          <span class="sb-them"><b id="sbThemWins">0</b></span>
+        </div>
       </div>
-    </div>
 
-    <div class="turn-note" id="turnNote" data-state="idle">
-      <span class="tn-mark" aria-hidden="true"></span>
-      <span class="tn-text" id="turnText">Waiting…</span>
-    </div>
+      <div class="turn-note" id="turnNote" data-state="idle">
+        <span class="tn-mark" aria-hidden="true"></span>
+        <span class="tn-text" id="turnText">Waiting…</span>
+      </div>
 
-    <div class="tb-right">
-      <button id="roomTag" class="room-tag" hidden type="button" title="Click to copy invite link">
-        <span class="rt-label">room</span>
-        <span class="rt-code" id="roomCode">------</span>
-      </button>
-      <button id="mute" class="icon-btn" aria-label="Toggle sound">🔊</button>
-      <button id="leave" class="leave-btn" hidden type="button">Leave</button>
-    </div>
-  </header>
-
-  <!-- ============ STAGE ============ -->
-  <main class="stage">
-
-    <!-- ===== LOBBY ===== -->
-    <section class="lobby" id="lobby">
-      <div class="paper-card">
-        <div class="pc-head">
-          <div class="pc-stamp">№ 1</div>
-          <div>
-            <h1 class="pc-title">Bingo</h1>
-            <p class="pc-sub">Two sheets, one game.</p>
-          </div>
-        </div>
-
-        <div class="pc-intro">
-          <p class="pc-copy">
-            Take turns calling numbers between 1 and 25. Every call is crossed
-            off on both sheets. The first to complete five lines — a row, a
-            column, or a diagonal — wins the round.
-          </p>
-          <div class="pc-rules">
-            <span>Two players</span>
-            <span>Numbers 1–25</span>
-            <span>First to 5 lines</span>
-          </div>
-        </div>
-
-        <div class="pc-field">
-          <label for="name">Your name</label>
-          <input id="name" maxlength="20" autocomplete="nickname" placeholder="Type your name">
-        </div>
-
-        <div class="pc-tabs" id="tabs" data-active="create" role="tablist">
-          <span class="tab-ink" aria-hidden="true"></span>
-          <button type="button" class="tab active" data-tab="create" role="tab">Create a game</button>
-          <button type="button" class="tab" data-tab="join" role="tab">Join a game</button>
-        </div>
-
-        <div class="pc-pane active" id="pane-create" role="tabpanel">
-          <button id="create" class="btn primary big" type="button">Create a new sheet</button>
-          <p class="pc-note">You'll get a 6-character code and an invite link.</p>
-        </div>
-
-        <div class="pc-pane" id="pane-join" role="tabpanel">
-          <label for="code">Game code</label>
-          <input id="code" class="code-input" maxlength="6" autocomplete="off" spellcheck="false"
-                 inputmode="text" placeholder="ABC123">
-          <button id="join" class="btn big" type="button">Join</button>
-          <p class="pc-note">Ask your friend for the code on their sheet.</p>
-        </div>
-
-        <button id="resumeChip" class="resume" hidden type="button">
-          ↻ Resume your game <b id="resumeCode">------</b>
+      <div class="tb-right">
+        <button id="roomTag" class="room-tag" hidden type="button" title="Click to copy invite link">
+          <span class="rt-label">room</span>
+          <span class="rt-code" id="roomCode">------</span>
         </button>
-
-        <div class="pc-invite" id="inviteCard">
-          <div class="inv-label">Invite code</div>
-          <div class="inv-code" id="inviteCode">------</div>
-          <div class="inv-link" id="inviteLink"></div>
-          <div class="inv-actions">
-            <button id="copyInviteLobby" class="btn primary" type="button">Copy invite link</button>
-            <button id="nativeShare" class="btn" type="button">Share</button>
-          </div>
-        </div>
+        <button id="mute" class="icon-btn" aria-label="Toggle sound">🔊</button>
+        <button id="leave" class="leave-btn" hidden type="button">Leave</button>
       </div>
-    </section>
+    </header>
 
-    <!-- ===== GAME ===== -->
-    <section class="game" id="game" hidden>
+    <!-- ============ STAGE ============ -->
+    <main class="stage">
 
-      <div class="opp-bar" id="oppBar" hidden>
-        <span class="ob-name" id="obName">Player 2</span>
-        <div class="ob-track" id="obTrack" aria-label="Opponent BINGO progress">
-          <span>B</span><span>I</span><span>N</span><span>G</span><span>O</span>
-        </div>
-        <span class="ob-lines"><b id="obLines">0</b>/5</span>
-      </div>
-
-      <article class="sheet mine" id="sheet1">
-        <header class="sheet-head">
-          <span class="sheet-owner" id="n1">Player 1</span>
-          <span class="sheet-role">your sheet</span>
-        </header>
-
-        <div class="bingo-track" id="bingo1" aria-label="Your BINGO progress">
-          <span>B</span><span>I</span><span>N</span><span>G</span><span>O</span>
-        </div>
-
-        <div class="board-wrap">
-          <div class="board" id="board1" role="grid" aria-label="Your board"></div>
-          <div class="strikes" id="strikes1" aria-hidden="true"></div>
-          <div class="stamp-win" aria-hidden="true">
-            <svg viewBox="0 0 200 200">
-              <circle cx="100" cy="100" r="92" fill="none" stroke="currentColor" stroke-width="5"/>
-              <circle cx="100" cy="100" r="82" fill="none" stroke="currentColor" stroke-width="1.5"/>
-              <text x="100" y="94" text-anchor="middle" font-family="Fraunces, Georgia, serif"
-                    font-size="42" font-weight="900" fill="currentColor" letter-spacing="1">BINGO</text>
-              <text x="100" y="126" text-anchor="middle" font-family="Inter, sans-serif"
-                    font-size="12" font-weight="600" fill="currentColor" letter-spacing="6">WINNER</text>
-            </svg>
+      <!-- ===== LOBBY ===== -->
+      <section class="lobby" id="lobby">
+        <div class="paper-card">
+          <div class="pc-head">
+            <div class="pc-stamp">№ 1</div>
+            <div>
+              <h1 class="pc-title">Bingo</h1>
+              <p class="pc-sub">Two sheets, one game.</p>
+            </div>
           </div>
-        </div>
 
-        <footer class="sheet-foot">
-          <span class="foot-item">
-            <span class="foot-label">lines</span>
-            <b id="l1">0</b><span class="foot-of">/5</span>
-          </span>
-          <span class="foot-item">
-            <span class="foot-label">wins</span>
-            <b id="w1">0</b>
-          </span>
-        </footer>
-      </article>
-
-      <button class="play-again" id="playAgain" type="button" hidden>Play again</button>
-
-      <article class="sheet theirs" id="sheet2">
-        <header class="sheet-head">
-          <span class="sheet-owner" id="n2">Player 2</span>
-          <span class="sheet-role">their sheet</span>
-        </header>
-
-        <div class="bingo-track" id="bingo2" aria-label="Opponent BINGO progress">
-          <span>B</span><span>I</span><span>N</span><span>G</span><span>O</span>
-        </div>
-
-        <div class="board-wrap">
-          <div class="board" id="board2" role="grid" aria-label="Opponent board"></div>
-          <div class="strikes" id="strikes2" aria-hidden="true"></div>
-          <div class="stamp-win" aria-hidden="true">
-            <svg viewBox="0 0 200 200">
-              <circle cx="100" cy="100" r="92" fill="none" stroke="currentColor" stroke-width="5"/>
-              <circle cx="100" cy="100" r="82" fill="none" stroke="currentColor" stroke-width="1.5"/>
-              <text x="100" y="94" text-anchor="middle" font-family="Fraunces, Georgia, serif"
-                    font-size="42" font-weight="900" fill="currentColor" letter-spacing="1">BINGO</text>
-              <text x="100" y="126" text-anchor="middle" font-family="Inter, sans-serif"
-                    font-size="12" font-weight="600" fill="currentColor" letter-spacing="6">WINNER</text>
-            </svg>
+          <div class="pc-intro">
+            <p class="pc-copy">
+              Take turns calling numbers between 1 and 25. Every call is crossed
+              off on both sheets. The first to complete five lines — a row, a
+              column, or a diagonal — wins the round.
+            </p>
+            <div class="pc-rules">
+              <span>Two players</span>
+              <span>Numbers 1–25</span>
+              <span>First to 5 lines</span>
+            </div>
           </div>
-          <div class="sheet-cover" id="cover2">
-            <div class="cover-inner">
-              <span class="cover-note">Hidden</span>
-              <span class="cover-sub">until the game ends</span>
+
+          <div class="pc-field">
+            <label for="name">Your name</label>
+            <input id="name" maxlength="20" autocomplete="nickname" placeholder="Type your name">
+          </div>
+
+          <div class="pc-tabs" id="tabs" data-active="create" role="tablist">
+            <span class="tab-ink" aria-hidden="true"></span>
+            <button type="button" class="tab active" data-tab="create" role="tab">Create a game</button>
+            <button type="button" class="tab" data-tab="join" role="tab">Join a game</button>
+          </div>
+
+          <div class="pc-pane active" id="pane-create" role="tabpanel">
+            <button id="create" class="btn primary big" type="button">Create a new sheet</button>
+            <p class="pc-note">You'll get a 6-character code and an invite link.</p>
+          </div>
+
+          <div class="pc-pane" id="pane-join" role="tabpanel">
+            <label for="code">Game code</label>
+            <input id="code" class="code-input" maxlength="6" autocomplete="off" spellcheck="false" inputmode="text"
+              placeholder="ABC123">
+            <button id="join" class="btn big" type="button">Join</button>
+            <p class="pc-note">Ask your friend for the code on their sheet.</p>
+          </div>
+
+          <button id="resumeChip" class="resume" hidden type="button">
+            ↻ Resume your game <b id="resumeCode">------</b>
+          </button>
+
+          <div class="pc-invite" id="inviteCard">
+            <div class="inv-label">Invite code</div>
+            <div class="inv-code" id="inviteCode">------</div>
+            <div class="inv-link" id="inviteLink"></div>
+            <div class="inv-actions">
+              <button id="copyInviteLobby" class="btn primary" type="button">Copy invite link</button>
+              <button id="nativeShare" class="btn" type="button">Share</button>
             </div>
           </div>
         </div>
+      </section>
 
-        <footer class="sheet-foot">
-          <span class="foot-item">
-            <span class="foot-label">lines</span>
-            <b id="l2">0</b><span class="foot-of">/5</span>
-          </span>
-          <span class="foot-item">
-            <span class="foot-label">wins</span>
-            <b id="w2">0</b>
-          </span>
-        </footer>
-      </article>
-    </section>
-  </main>
+      <!-- ===== GAME ===== -->
+      <section class="game" id="game" hidden>
 
-  <!-- ============ CHAT ============ -->
+        <div class="opp-bar" id="oppBar" hidden>
+          <span class="ob-name" id="obName">Player 2</span>
+          <div class="ob-track" id="obTrack" aria-label="Opponent BINGO progress">
+            <span>B</span><span>I</span><span>N</span><span>G</span><span>O</span>
+          </div>
+          <span class="ob-lines"><b id="obLines">0</b>/5</span>
+        </div>
 
-  <button id="chatToggle" class="chat-toggle" type="button" aria-label="Open chat" aria-expanded="false">
-    <span class="chat-toggle-icon">💬</span>
-    <span class="chat-badge" id="chatBadge" hidden>0</span>
-  </button>
+        <article class="sheet mine" id="sheet1">
+          <header class="sheet-head">
+            <span class="sheet-owner" id="n1">Player 1</span>
+            <span class="sheet-role">your sheet</span>
+          </header>
 
-  <aside id="chatPanel" class="chat-panel" hidden aria-label="Room chat">
-    <header class="chat-head">
-      <span class="chat-title">Room chat</span>
-      <button class="chat-close" id="chatClose" type="button" aria-label="Close chat">×</button>
-    </header>
+          <div class="turn-banner" id="turnBanner" data-state="idle" aria-hidden="true">
+            <span class="tbn-dot"></span><span id="turnBannerText">Waiting…</span>
+          </div>
 
-    <div class="chat-log" id="chatLog" role="log" aria-live="polite"></div>
+          <div class="bingo-track" id="bingo1" aria-label="Your BINGO progress">
+            <span>B</span><span>I</span><span>N</span><span>G</span><span>O</span>
+          </div>
 
-    <div class="chat-quick" id="chatQuick">
-      <button type="button" data-text="😂">😂</button>
-      <button type="button" data-text="😱">😱</button>
-      <button type="button" data-text="🎉">🎉</button>
-      <button type="button" data-text="🔥">🔥</button>
-      <button type="button" data-text="👀">👀</button>
-      <button type="button" data-text="👍">👍</button>
-      <button type="button" data-text="😅">😅</button>
-      <button type="button" data-text="🤝">🤝</button>
-    </div>
+          <div class="board-wrap">
+            <div class="board" id="board1" role="grid" aria-label="Your board"></div>
+            <div class="strikes" id="strikes1" aria-hidden="true"></div>
+            <div class="stamp-win" aria-hidden="true">
+              <svg viewBox="0 0 200 200">
+                <circle cx="100" cy="100" r="92" fill="none" stroke="currentColor" stroke-width="5" />
+                <circle cx="100" cy="100" r="82" fill="none" stroke="currentColor" stroke-width="1.5" />
+                <text x="100" y="94" text-anchor="middle" font-family="Fraunces, Georgia, serif" font-size="42"
+                  font-weight="900" fill="currentColor" letter-spacing="1">BINGO</text>
+                <text x="100" y="126" text-anchor="middle" font-family="Inter, sans-serif" font-size="12"
+                  font-weight="600" fill="currentColor" letter-spacing="6">WINNER</text>
+              </svg>
+            </div>
+          </div>
 
-    <form class="chat-form" id="chatForm" autocomplete="off">
-      <input class="chat-input" id="chatInput" type="text" maxlength="80"
-             placeholder="Say something…" aria-label="Message">
-      <button class="chat-send" type="submit" aria-label="Send">→</button>
-    </form>
-  </aside>
+          <footer class="sheet-foot">
+            <span class="foot-item">
+              <span class="foot-label">lines</span>
+              <b id="l1">0</b><span class="foot-of">/5</span>
+            </span>
+            <span class="foot-item">
+              <span class="foot-label">wins</span>
+              <b id="w1">0</b>
+            </span>
+          </footer>
+        </article>
 
-  <div class="toast" id="toast" role="alert"></div>
-  <div class="live" id="live" role="status" aria-live="polite"></div>
-</div>
+        <aside class="call-feed" id="callFeed" aria-label="Last numbers called">
+          <span class="cf-title">last calls</span>
+          <div class="cf-row" id="cf0"><b class="cf-num">–</b><span class="cf-by"></span></div>
+          <div class="cf-row" id="cf1"><b class="cf-num">–</b><span class="cf-by"></span></div>
+        </aside>
 
-<script src="script.js"></script>
+        <button class="play-again" id="playAgain" type="button" hidden>Play again</button>
+
+        <article class="sheet theirs" id="sheet2">
+          <header class="sheet-head">
+            <span class="sheet-owner" id="n2">Player 2</span>
+            <span class="sheet-role">their sheet</span>
+          </header>
+
+          <div class="bingo-track" id="bingo2" aria-label="Opponent BINGO progress">
+            <span>B</span><span>I</span><span>N</span><span>G</span><span>O</span>
+          </div>
+
+          <div class="board-wrap">
+            <div class="board" id="board2" role="grid" aria-label="Opponent board"></div>
+            <div class="strikes" id="strikes2" aria-hidden="true"></div>
+            <div class="stamp-win" aria-hidden="true">
+              <svg viewBox="0 0 200 200">
+                <circle cx="100" cy="100" r="92" fill="none" stroke="currentColor" stroke-width="5" />
+                <circle cx="100" cy="100" r="82" fill="none" stroke="currentColor" stroke-width="1.5" />
+                <text x="100" y="94" text-anchor="middle" font-family="Fraunces, Georgia, serif" font-size="42"
+                  font-weight="900" fill="currentColor" letter-spacing="1">BINGO</text>
+                <text x="100" y="126" text-anchor="middle" font-family="Inter, sans-serif" font-size="12"
+                  font-weight="600" fill="currentColor" letter-spacing="6">WINNER</text>
+              </svg>
+            </div>
+            <div class="sheet-cover" id="cover2">
+              <div class="cover-inner">
+                <span class="cover-note">Hidden</span>
+                <span class="cover-sub">until the game ends</span>
+              </div>
+            </div>
+          </div>
+
+          <footer class="sheet-foot">
+            <span class="foot-item">
+              <span class="foot-label">lines</span>
+              <b id="l2">0</b><span class="foot-of">/5</span>
+            </span>
+            <span class="foot-item">
+              <span class="foot-label">wins</span>
+              <b id="w2">0</b>
+            </span>
+          </footer>
+        </article>
+      </section>
+    </main>
+
+    <!-- ============ CHAT ============ -->
+
+    <button id="chatToggle" class="chat-toggle" type="button" aria-label="Open chat" aria-expanded="false">
+      <span class="chat-toggle-icon">💬</span>
+      <span class="chat-badge" id="chatBadge" hidden>0</span>
+    </button>
+
+    <aside id="chatPanel" class="chat-panel" hidden aria-label="Room chat">
+      <header class="chat-head">
+        <span class="chat-title">Room chat</span>
+        <button class="chat-close" id="chatClose" type="button" aria-label="Close chat">×</button>
+      </header>
+
+      <div class="chat-log" id="chatLog" role="log" aria-live="polite"></div>
+
+      <div class="chat-quick" id="chatQuick">
+        <button type="button" data-text="😂">😂</button>
+        <button type="button" data-text="😱">😱</button>
+        <button type="button" data-text="🎉">🎉</button>
+        <button type="button" data-text="🔥">🔥</button>
+        <button type="button" data-text="👀">👀</button>
+        <button type="button" data-text="👍">👍</button>
+        <button type="button" data-text="😅">😅</button>
+        <button type="button" data-text="🤝">🤝</button>
+      </div>
+
+      <form class="chat-form" id="chatForm" autocomplete="off">
+        <input class="chat-input" id="chatInput" type="text" maxlength="80" placeholder="Say something…"
+          aria-label="Message">
+        <button class="chat-send" type="submit" aria-label="Send">→</button>
+      </form>
+    </aside>
+
+    <div class="toast" id="toast" role="alert"></div>
+    <div class="live" id="live" role="status" aria-live="polite"></div>
+  </div>
+
+  <script src="script.js"></script>
 </body>
+
 </html>

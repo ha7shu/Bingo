@@ -7,6 +7,10 @@
   let roomCode = "";
   let state = null;
   let rejoining = false;
+  let reconnectDelay = 1000;
+  let leaving = false;
+  let offlineShown = false;
+  let lastNoteText = null;
 
   let muted = false;
   let ac = null;
@@ -24,6 +28,19 @@
 
   const $ = id => document.getElementById(id);
   const letters = ["B", "I", "N", "G", "O"];
+  const reduceMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  // Restart a CSS animation on an element that already carries the class.
+  const retrigger = (el, cls) => {
+    el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls);
+  };
+  // Update a counter and give it a small "ink bump" when the value changes.
+  function setNum(el, v) {
+    const s = String(v);
+    if (el.textContent === s) return;
+    el.textContent = s;
+    if (!firstState) retrigger(el, "bump");
+  }
 
   const NAME_KEY = "bingo-name";
   const MUTE_KEY = "bingo-muted";
@@ -38,14 +55,14 @@
     catch { return null; }
   };
   const saveSession = s => {
-    try { localStorage.setItem(SESSION_KEY, JSON.stringify(s)); } catch {}
+    try { localStorage.setItem(SESSION_KEY, JSON.stringify(s)); } catch { }
   };
   const clearSession = () => {
-    try { localStorage.removeItem(SESSION_KEY); } catch {}
+    try { localStorage.removeItem(SESSION_KEY); } catch { }
   };
 
   /* ============================== audio ============================== */
-  try { muted = localStorage.getItem(MUTE_KEY) === "1"; } catch {}
+  try { muted = localStorage.getItem(MUTE_KEY) === "1"; } catch { }
 
   const audio = () => {
     if (!ac) {
@@ -181,24 +198,24 @@
 
   const sfx = {
     scratch: pencil,
-    line(steps){
+    line(steps) {
       const seq = [C5, E5, G5, A5, C6];
       seq.slice(0, Math.min(seq.length, 2 + steps)).forEach((f, i) =>
         tone(f, i * .08, .35, "sine", .09)
       );
     },
-    oppLine(){ tone(G4, 0, .2, "sine", .07); tone(D4, .13, .28, "sine", .07); },
-    turn(){ tone(E5, 0, .28, "sine", .09); tone(A4, .04, .34, "sine", .05); },
-    chatIn(){ tone(1318.5, 0, .10, "sine", .05); tone(1760, .07, .14, "sine", .04); },
-    chatOut(){ tone(880, 0, .07, "triangle", .04); },
-    win(){
+    oppLine() { tone(G4, 0, .2, "sine", .07); tone(D4, .13, .28, "sine", .07); },
+    turn() { tone(E5, 0, .28, "sine", .09); tone(A4, .04, .34, "sine", .05); },
+    chatIn() { tone(1318.5, 0, .10, "sine", .05); tone(1760, .07, .14, "sine", .04); },
+    chatOut() { tone(880, 0, .07, "triangle", .04); },
+    win() {
       [C5, E5, G5, C6].forEach((f, i) => tone(f, i * .13, .55, "sine", .1));
       tone(A5, .55, 1.1, "sine", .09);
     },
-    lose(){ [G4, E4, D4, C4].forEach((f, i) => tone(f, i * .16, .5, "sine", .09)); }
+    lose() { [G4, E4, D4, C4].forEach((f, i) => tone(f, i * .16, .5, "sine", .09)); }
   };
 
-  const buzz = p => { try { if (!muted && navigator.vibrate) navigator.vibrate(p); } catch {} };
+  const buzz = p => { try { if (!muted && navigator.vibrate) navigator.vibrate(p); } catch { } };
   const syncMute = () => { $("mute").textContent = muted ? "🔇" : "🔊"; };
 
   /* =========================== line geometry ========================= */
@@ -306,7 +323,7 @@
 
     const mine = from === myPlayer;
     const wrap = document.createElement("div");
-    wrap.className = "chat-msg " + (mine ? "mine" : "theirs");
+    wrap.className = "chat-msg " + (mine ? "mine" : "theirs") + (animate ? " new" : "");
 
     const bubble = document.createElement("div");
     bubble.className = "chat-bubble";
@@ -390,16 +407,20 @@
   const socketURL = () => `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`;
   const inviteUrl = () => location.origin + location.pathname + "?room=" + roomCode;
   const send = m => {
-    if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(m));
-    else toast("Not connected yet.");
+    if (ws && ws.readyState === WebSocket.OPEN) { ws.send(JSON.stringify(m)); return true; }
+    toast("Not connected yet.");
+    return false;
   };
 
   function connect() {
     ws = new WebSocket(socketURL());
 
     ws.onopen = () => {
+      reconnectDelay = 1000;
+      offlineShown = false;
       const s = loadSession();
-      if (s && s.code && s.token) {
+      const urlRoom = (new URLSearchParams(location.search).get("room") || "").toUpperCase();
+      if (s && s.code && s.token && (!urlRoom || urlRoom === s.code)) {
         rejoining = true;
         send({
           type: "rejoin",
@@ -411,9 +432,15 @@
     };
 
     ws.onclose = () => {
-      setTimeout(() => { if (ws.readyState === WebSocket.CLOSED) connect(); }, 2000);
+      // A call that never reached the server must not leave the UI stuck on "Calling…".
+      if (pendingN != null) { pendingN = null; if (state) render(); }
+      if (leaving) return;
+      if (!offlineShown) { offlineShown = true; toast("Connection lost — reconnecting…"); }
+      const d = reconnectDelay;
+      reconnectDelay = Math.min(15000, Math.round(reconnectDelay * 1.7));
+      setTimeout(connect, d);
     };
-    ws.onerror = () => toast("Connection error.");
+    ws.onerror = () => { };   // always followed by onclose, which handles the retry
 
     ws.onmessage = e => {
       let m;
@@ -424,9 +451,15 @@
         if (pendingN != null) { pendingN = null; render(); }
         if (rejoining) {
           rejoining = false;
-          clearSession();
-          $("resumeChip").hidden = true;
-          toast("That game is no longer available.");
+          if (m.message === "Session expired.") {
+            clearSession();
+            $("resumeChip").hidden = true;
+            toast("That game is no longer available.");
+            // Don't leave a dead board on screen after a server restart.
+            if (state) { leaving = true; setTimeout(() => { location.href = location.pathname; }, 1400); }
+          } else {
+            toast(m.message);
+          }
         } else {
           toast(m.message);
         }
@@ -518,7 +551,16 @@
       noteText = `${state.names[state.turn]} is choosing…`;
     }
     note.dataset.state = noteState;
-    $("turnText").textContent = noteText;
+    $("turnBanner").dataset.state = noteState;
+    if (noteText !== lastNoteText) {
+      lastNoteText = noteText;
+      for (const id of ["turnText", "turnBannerText"]) {
+        const el = $(id);
+        el.textContent = noteText;
+        if (!firstState) retrigger(el, "swap");
+      }
+    }
+    renderFeed();
 
     document.body.classList.toggle("turn-me", myTurn);
     document.body.classList.toggle("turn-them", !waiting && !finished && !myTurn);
@@ -526,24 +568,24 @@
     const scoreboard = $("scoreboard");
     if (!waiting && state.wins) {
       scoreboard.hidden = false;
-      $("sbMeWins").textContent = state.wins[myPlayer];
-      $("sbThemWins").textContent = state.wins[1 - myPlayer];
+      setNum($("sbMeWins"), state.wins[myPlayer]);
+      setNum($("sbThemWins"), state.wins[1 - myPlayer]);
     } else {
       scoreboard.hidden = true;
     }
 
     $("n1").textContent = state.names[myPlayer];
     $("n2").textContent = state.names[1 - myPlayer];
-    $("l1").textContent = state.lines[myPlayer];
-    $("l2").textContent = state.lines[1 - myPlayer];
-    $("w1").textContent = state.wins ? state.wins[myPlayer] : 0;
-    $("w2").textContent = state.wins ? state.wins[1 - myPlayer] : 0;
+    setNum($("l1"), state.lines[myPlayer]);
+    setNum($("l2"), state.lines[1 - myPlayer]);
+    setNum($("w1"), state.wins ? state.wins[myPlayer] : 0);
+    setNum($("w2"), state.wins ? state.wins[1 - myPlayer] : 0);
 
     updateBingoTracker($("bingo1"), state.words[myPlayer]);
     updateBingoTracker($("bingo2"), state.words[1 - myPlayer]);
 
     $("obName").textContent = state.names[1 - myPlayer];
-    $("obLines").textContent = state.lines[1 - myPlayer];
+    setNum($("obLines"), state.lines[1 - myPlayer]);
     updateBingoTracker($("obTrack"), state.words[1 - myPlayer]);
 
     const myBoard = state.boards[myPlayer];
@@ -571,9 +613,11 @@
 
     $("sheet1").classList.toggle("winner", finished && state.winner === myPlayer);
     $("sheet2").classList.toggle("winner", finished && state.winner !== myPlayer);
-    $("cover2").hidden = finished;
+    $("cover2").classList.toggle("lifted", finished);
 
     $("game").classList.toggle("finished", finished);
+    $("oppBar").hidden = false;
+    document.body.classList.toggle("round-over", finished);
     $("playAgain").hidden = !finished;
 
     if (myTurn && lastTurnAnnounced !== "me") { announce("Your turn"); lastTurnAnnounced = "me"; }
@@ -588,18 +632,53 @@
     scheduleBoardFit();
   }
 
+  let feedLast = null;
+  function renderFeed() {
+    const list = state.cut.slice();
+    let lastBy = null;
+    if (pendingN != null && !list.includes(pendingN)) {
+      list.push(pendingN);
+      lastBy = myPlayer;
+    } else if (list.length) {
+      const ev = state.event;
+      lastBy = ev && ev.n === list[list.length - 1] ? ev.by : (state.finished ? state.turn : 1 - state.turn);
+    }
+    for (let i = 0; i < 2; i++) {
+      const row = $("cf" + i);
+      const idx = list.length - 1 - i;
+      const num = row.querySelector(".cf-num");
+      const by = row.querySelector(".cf-by");
+      if (idx < 0) { num.textContent = "–"; by.textContent = ""; continue; }
+      const p = i % 2 === 0 ? lastBy : 1 - lastBy;
+      num.textContent = list[idx];
+      by.textContent = p === myPlayer ? "You" : state.names[p];
+    }
+    const newest = list.length ? list[list.length - 1] : null;
+    if (newest !== feedLast) {
+      feedLast = newest;
+      if (newest != null) {
+        const r = $("cf0");
+        r.classList.remove("new"); void r.offsetWidth; r.classList.add("new");
+      }
+    }
+  }
+
   let _wasFinished = false;
   function render() {
+    const initial = firstState;   // don't replay the fanfare when reloading a finished round
     baseRender();
     const isFinished = !!(state && state.finished);
-    if (isFinished && !_wasFinished) celebrate();
+    if (isFinished && !_wasFinished && !initial) celebrate();
     _wasFinished = isFinished;
   }
 
   function updateBingoTracker(el, words) {
     if (!el) return;
     [...el.children].forEach((node, i) => {
-      node.classList.toggle("done", words.includes(letters[i]));
+      const now = words.includes(letters[i]);
+      const was = node.classList.contains("done");
+      node.classList.toggle("done", now);
+      if (now && !was && !firstState) retrigger(node, "pop");
     });
   }
 
@@ -648,10 +727,14 @@
       b.disabled = !isOwn || !myTurn;
       b.onclick = () => {
         if (!myTurn || isCut || pendingN != null) return;
+        // Only mark optimistically if the message really went out.
+        if (!send({ type: "call", number: n })) return;
         sfx.scratch();
         pendingN = n;
+        freshN = n;
+        clearTimeout(freshT);
+        freshT = setTimeout(() => { freshN = null; }, 700);
         render();
-        send({ type: "call", number: n });
       };
     });
   }
@@ -718,18 +801,22 @@
     const sheets = [...game.querySelectorAll(".sheet")].filter(s => s.offsetParent !== null);
     if (!sheets.length) return;
 
-    const gameRect = game.getBoundingClientRect();
     const cs = getComputedStyle(game);
     const isColumn = cs.flexDirection === "column";
     const gap = parseFloat(cs.gap) || 0;
+    const padV = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
     const n = sheets.length;
 
-    const cellByW = isColumn
-      ? gameRect.width
-      : (gameRect.width - gap * (n - 1)) / n;
-    const cellByH = isColumn
-      ? (gameRect.height - gap * (n - 1)) / n
-      : gameRect.height;
+    let usableH = game.clientHeight - padV;
+    if (isColumn) {
+      // The opponent progress bar lives in the same column as the sheets.
+      const bar = $("oppBar");
+      if (bar && bar.offsetParent !== null) usableH -= bar.offsetHeight + gap;
+      const feed = $("callFeed");
+      if (feed && feed.offsetParent !== null) usableH -= feed.offsetHeight + gap;
+    }
+    const fits = [];
+    const cellByH = isColumn ? (usableH - gap * (n - 1)) / n : usableH;
 
     sheets.forEach(sheet => {
       const wrap = sheet.querySelector(".board-wrap");
@@ -742,7 +829,7 @@
       const pR = parseFloat(scs.paddingRight) || 0;
 
       let chrome = 0;
-      for (const sel of [".sheet-head", ".bingo-track", ".sheet-foot"]) {
+      for (const sel of [".sheet-head", ".turn-banner", ".bingo-track", ".sheet-foot"]) {
         const el = sheet.querySelector(sel);
         if (!el || el.offsetParent === null) continue;
         const ecs = getComputedStyle(el);
@@ -752,10 +839,20 @@
       }
 
       const availH = cellByH - pT - pB - chrome;
-      const availW = cellByW - pL - pR;
-      const size = Math.max(100, Math.floor(Math.min(availH, availW)));
-      // Skip if unchanged — avoids a forced reflow on every render.
-      const px = size + "px";
+      // Use the sheet's real rendered width, not the container's: the sheet is
+      // capped by CSS (min(48vw, 380px) etc.) and the board must never exceed it.
+      const availW = Math.max(0, sheet.clientWidth - pL - pR);
+      // In the stacked mobile layout the game area scrolls, so keep boards
+      // readable instead of squeezing them when both sheets show at once.
+      const minSize = isColumn ? Math.min(availW, 230) : Math.min(availW, 100);
+      const size = Math.floor(Math.min(availW, Math.max(availH, minSize)));
+
+      fits.push([wrap, size]);
+    });
+    // Side by side: keep both boards the same size even though only mine has the banner.
+    const common = isColumn ? null : Math.min(...fits.map(f => f[1]));
+    fits.forEach(([wrap, s]) => {
+      const px = (common ?? s) + "px";
       if (wrap.style.width !== px) {
         wrap.style.width = px;
         wrap.style.height = px;
@@ -771,6 +868,8 @@
   }
   window.addEventListener("resize", onResize);
   window.addEventListener("orientationchange", onResize);
+  // Catches changes a window "resize" event misses (mobile URL bar, keyboard, panel toggles).
+  if ("ResizeObserver" in window) new ResizeObserver(scheduleBoardFit).observe($("game"));
 
   /* ============================== win ================================ */
   function celebrate() {
@@ -781,6 +880,7 @@
   }
 
   function confetti() {
+    if (reduceMotion()) return;
     document.querySelectorAll(".confetti").forEach(x => x.remove());
     const cols = ["#c4342a", "#2f5ba4", "#4e7a52", "#f2c94c"];
     for (let i = 0; i < 20; i++) {
@@ -811,10 +911,16 @@
   }
 
   function initFromUrl() {
-    const urlRoom = (new URLSearchParams(location.search).get("room") || "").toUpperCase();
+    const urlRoom = (new URLSearchParams(location.search).get("room") || "")
+      .toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 6);
+    const s = loadSession();
+    // Opened someone else's invite while holding a live seat elsewhere: offer a way back.
+    if (s && s.code && s.token && urlRoom && urlRoom !== s.code) {
+      $("resumeCode").textContent = s.code;
+      $("resumeChip").hidden = false;
+    }
     if (!urlRoom) return;
     $("code").value = urlRoom;
-    const s = loadSession();
     if (!s || s.code !== urlRoom) {
       switchTab("join");
       setTimeout(() => $("code").focus(), 120);
@@ -822,9 +928,9 @@
   }
 
   /* ============================== wiring ============================= */
-  try { const s = localStorage.getItem(NAME_KEY); if (s) $("name").value = s; } catch {}
+  try { const s = localStorage.getItem(NAME_KEY); if (s) $("name").value = s; } catch { }
   $("name").addEventListener("input", e => {
-    try { localStorage.setItem(NAME_KEY, e.target.value); } catch {}
+    try { localStorage.setItem(NAME_KEY, e.target.value); } catch { }
   });
 
   $("tabs").addEventListener("click", e => {
@@ -856,11 +962,13 @@
 
   $("nativeShare").onclick = async () => {
     if (navigator.share) {
-      try { await navigator.share({
-        title: "Join my BINGO game",
-        text: `Join my BINGO game — room ${roomCode}`,
-        url: inviteUrl()
-      }); } catch {}
+      try {
+        await navigator.share({
+          title: "Join my BINGO game",
+          text: `Join my BINGO game — room ${roomCode}`,
+          url: inviteUrl()
+        });
+      } catch { }
     } else {
       try { await navigator.clipboard.writeText(inviteUrl()); toast("Invite copied!"); }
       catch { toast(inviteUrl()); }
@@ -875,9 +983,15 @@
 
   $("playAgain").onclick = () => send({ type: "restart" });
 
+  $("resumeChip").onclick = () => {
+    const s = loadSession();
+    if (s && s.code) location.href = location.pathname + "?room=" + s.code;
+  };
+
   $("leave").onclick = () => {
+    leaving = true;
     clearSession();
-    try { ws && ws.close(); } catch {}
+    try { ws && ws.close(); } catch { }
     location.href = location.pathname;
   };
 
@@ -889,7 +1003,7 @@
 
   $("mute").onclick = () => {
     muted = !muted;
-    try { localStorage.setItem(MUTE_KEY, muted ? "1" : "0"); } catch {}
+    try { localStorage.setItem(MUTE_KEY, muted ? "1" : "0"); } catch { }
     syncMute();
     if (!muted) { audio(); sfx.chatOut(); }
   };

@@ -60,6 +60,15 @@ input {
   font-family: inherit
 }
 
+/* iOS Safari refuses text entry in inputs under user-select:none */
+input,
+.inv-code,
+.inv-link,
+.rt-code {
+  -webkit-user-select: text;
+  user-select: text;
+}
+
 .live {
   position: absolute;
   width: 1px;
@@ -76,6 +85,7 @@ input {
 .page {
   position: relative;
   width: 100%;
+  height: 100vh;
   height: 100dvh;
   display: flex;
   flex-direction: column;
@@ -183,6 +193,22 @@ body.game-active .tb-tagline {
   background: #7a6c58;
   flex: 0 0 auto;
   transition: background .3s ease, box-shadow .3s ease;
+}
+
+.tn-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.turn-note {
+  min-width: 0;
+  justify-self: center;
+}
+
+body:not(.game-active) .turn-note {
+  visibility: hidden
 }
 
 .turn-note[data-state="mine"] {
@@ -700,6 +726,7 @@ body.game-active .tb-tagline {
   display: flex;
   flex-direction: column;
   width: min(100%, 480px);
+  min-width: 0;
   max-height: 100%;
   padding: 16px 16px 12px;
   background: linear-gradient(180deg, var(--paper-1), var(--paper-2));
@@ -807,21 +834,21 @@ body.turn-them .sheet.theirs .sheet-owner {
   gap: 5px;
 }
 
-.cell{
-  position:relative;
-  padding:0;
-  border:1px solid var(--ink-4);
-  border-radius:var(--radius-sm);
-  background:transparent;
-  color:var(--ink);
-  font-family:var(--serif);
-  font-weight:600;
-  font-size:clamp(15px,2.1vw,24px);
-  font-variant-numeric:tabular-nums;
-  cursor:pointer;
-  transition:background .14s ease, border-color .14s ease;
-  will-change:background, border-color;
-  contain:layout style paint;
+.cell {
+  position: relative;
+  padding: 0;
+  border: 1px solid var(--ink-4);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--serif);
+  font-weight: 600;
+  font-size: clamp(15px, 2.1vw, 24px);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: background .14s ease, border-color .14s ease;
+  will-change: background, border-color;
+  contain: layout style paint;
 }
 
 .cell .num {
@@ -1179,10 +1206,11 @@ body.turn-them .sheet.theirs .sheet-owner {
    PLAY AGAIN
    ========================================================================== */
 .play-again {
-  position: absolute;
+  position: fixed;
   left: 50%;
-  top: 50%;
-  transform: translate(-50%, -50%);
+  top: auto;
+  bottom: calc(20px + env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1220,7 +1248,7 @@ body.turn-them .sheet.theirs .sheet-owner {
 }
 
 .play-again:active {
-  transform: translate(-50%, -50%) scale(.97)
+  transform: translateX(-50%) scale(.97)
 }
 
 .play-again:not([hidden]) {
@@ -1230,12 +1258,12 @@ body.turn-them .sheet.theirs .sheet-owner {
 @keyframes paIn {
   from {
     opacity: 0;
-    transform: translate(-50%, -50%) scale(.85)
+    transform: translateX(-50%) scale(.85)
   }
 
   to {
     opacity: 1;
-    transform: translate(-50%, -50%) scale(1)
+    transform: translateX(-50%) scale(1)
   }
 }
 
@@ -1572,6 +1600,15 @@ body.game-active .chat-toggle {
 /* ==========================================================================
    TOAST
    ========================================================================== */
+/* Room for the round-over button so it never sits on a board */
+body.game-active.round-over .page {
+  padding-bottom: calc(88px + env(safe-area-inset-bottom, 0px));
+}
+
+body.round-over .toast {
+  bottom: calc(96px + env(safe-area-inset-bottom, 0px));
+}
+
 .toast {
   position: fixed;
   left: 50%;
@@ -1600,6 +1637,13 @@ body.game-active .chat-toggle {
 /* ==========================================================================
    RESPONSIVE
    ========================================================================== */
+/* Keep the floating chat button clear of the sheets' footers */
+@media (max-width: 1100px) {
+  body.game-active .page {
+    padding-bottom: calc(66px + env(safe-area-inset-bottom, 0px));
+  }
+}
+
 @media (max-width: 900px) {
   .tb-tagline {
     display: none
@@ -1622,9 +1666,34 @@ body.game-active .chat-toggle {
   }
 
   .topbar {
-    grid-template-columns: auto 1fr auto;
-    gap: 8px;
+    grid-template-columns: 1fr auto;
+    grid-template-areas: "l r" "n n";
+    gap: 6px 8px;
     min-height: 36px
+  }
+
+  .tb-left {
+    grid-area: l
+  }
+
+  .tb-right {
+    grid-area: r
+  }
+
+  .turn-note {
+    grid-area: n
+  }
+
+  body:not(.game-active) .turn-note {
+    display: none
+  }
+
+  body.game-active.round-over .page {
+    padding-bottom: calc(76px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .play-again {
+    bottom: calc(12px + env(safe-area-inset-bottom, 0px));
   }
 
   .wordmark {
@@ -1641,7 +1710,9 @@ body.game-active .chat-toggle {
   .turn-note {
     padding: 6px 12px 6px 10px;
     font-size: 15px;
-    max-width: 52vw
+    max-width: 100%;
+    width: 100%;
+    justify-content: center
   }
 
   .rt-label {
@@ -1672,6 +1743,7 @@ body.game-active .chat-toggle {
     flex-direction: column;
     align-items: center;
     justify-content: center;
+    justify-content: safe center;
     gap: 10px;
     overflow-y: auto;
     overflow-x: hidden;
@@ -1711,6 +1783,7 @@ body.game-active .chat-toggle {
   .sheet {
     width: 100%;
     max-width: none;
+    max-height: none;
     transform: none;
     flex: 0 0 auto;
   }
@@ -1909,6 +1982,11 @@ body.game-active .chat-toggle {
 }
 
 @media (max-width: 900px) and (orientation: landscape) and (max-height: 520px) {
+  body.game-active .page {
+    padding-bottom: 12px;
+    padding-right: calc(62px + env(safe-area-inset-right, 0px));
+  }
+
   .game {
     flex-direction: row;
     align-items: center;
@@ -1956,5 +2034,409 @@ body.game-active .chat-toggle {
     animation-duration: .01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: .01ms !important;
+  }
+}
+
+/* iOS zooms the page when a focused input is under 16px */
+@media (pointer: coarse) {
+
+  .pc-field input,
+  .pc-pane input,
+  .chat-input {
+    font-size: 16px;
+  }
+}
+
+/* ==========================================================================
+   TURN BANNER · CALL FEED · CROSS-OFF ANIMATION
+   ========================================================================== */
+.turn-banner {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 30px;
+  margin-bottom: 10px;
+  padding: 0 10px;
+  border-radius: var(--radius);
+  border: 1px dashed var(--ink-4);
+  font-family: var(--hand);
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--ink-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: background .25s ease, color .25s ease, border-color .25s ease;
+}
+
+.tbn-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ink-4);
+  flex: 0 0 auto;
+}
+
+.turn-banner[data-state="mine"] {
+  background: var(--pen-red);
+  border: 1px solid var(--pen-red);
+  color: #fff;
+  animation: bannerPulse 1.8s ease-in-out infinite;
+}
+
+.turn-banner[data-state="mine"] .tbn-dot {
+  background: #fff;
+}
+
+.turn-banner[data-state="ended"] {
+  color: var(--pen-green);
+  border-color: var(--pen-green);
+}
+
+@keyframes bannerPulse {
+
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 #c4342a55
+  }
+
+  50% {
+    box-shadow: 0 0 0 5px #c4342a00
+  }
+}
+
+.turn-note[data-state="mine"] {
+  background: var(--pen-red);
+  border-color: var(--pen-red-hi);
+  color: #fff;
+  font-weight: 700;
+  box-shadow: 0 0 0 3px #c4342a33;
+}
+
+.turn-note[data-state="mine"] .tn-mark {
+  background: #fff;
+  box-shadow: 0 0 0 4px #ffffff30;
+}
+
+body.turn-me .sheet.mine {
+  box-shadow: 0 1px 0 #ffffff55 inset, 0 0 0 2px #c4342acc, 0 12px 26px #00000055, 0 0 38px #c4342a40;
+}
+
+.call-feed {
+  flex: 0 0 auto;
+  width: clamp(64px, 7vw, 92px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  z-index: 1;
+}
+
+.cf-title {
+  font-family: var(--hand);
+  font-size: 14px;
+  color: #a39781;
+}
+
+.cf-row {
+  width: 100%;
+  padding: 8px 4px;
+  text-align: center;
+  border-radius: var(--radius);
+  background: linear-gradient(180deg, var(--paper-1), var(--paper-2));
+  color: var(--ink);
+  box-shadow: 0 0 0 1px #00000010, 0 6px 14px #00000040;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 0;
+}
+
+.cf-num {
+  font-family: var(--serif);
+  font-weight: 700;
+  font-size: 24px;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+
+.cf-by {
+  font-family: var(--hand);
+  font-size: 13px;
+  color: var(--ink-3);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#cf0 .cf-num {
+  color: var(--pen-red);
+}
+
+#cf1 {
+  opacity: .72;
+}
+
+.cf-row.new {
+  animation: cfIn .32s ease-out;
+}
+
+@keyframes cfIn {
+  from {
+    opacity: 0;
+    transform: translateY(-8px)
+  }
+}
+
+.cell.fresh {
+  animation: cellPop .4s cubic-bezier(.3, 1.5, .5, 1);
+}
+
+.cell.fresh .num {
+  animation: numInk .45s ease-out;
+}
+
+@keyframes cellPop {
+  0% {
+    background: #c4342a26
+  }
+
+  40% {
+    transform: scale(1.07)
+  }
+
+  100% {
+    transform: scale(1)
+  }
+}
+
+@keyframes numInk {
+  from {
+    color: var(--pen-red)
+  }
+}
+
+@media (max-width: 720px) {
+  .call-feed {
+    flex-direction: row;
+    width: 100%;
+    gap: 8px;
+  }
+
+  .cf-title {
+    display: none;
+  }
+
+  .cf-row {
+    flex: 1;
+    flex-direction: row;
+    justify-content: center;
+    align-items: baseline;
+    gap: 8px;
+    padding: 7px 8px;
+  }
+
+  .cf-num {
+    font-size: 20px;
+  }
+
+  .turn-banner {
+    font-size: 15px;
+    height: 28px;
+    margin-bottom: 7px;
+  }
+}
+
+@media (max-width: 900px) and (orientation: landscape) and (max-height: 520px) {
+  .call-feed {
+    display: none;
+  }
+
+  .turn-banner {
+    height: 24px;
+    margin-bottom: 6px;
+    font-size: 14px;
+  }
+}
+
+/* ==========================================================================
+   MOTION
+   One entrance (lobby card / sheets arriving), then motion that answers an
+   action: ink bumps, drawn strike lines, the cover lifting, chat bubbles.
+   Individual `translate` / `scale` properties are used so the sheets' static
+   rotate() transforms are never overridden. Reduced-motion is handled above.
+   ========================================================================== */
+
+/* ---- entrances ---- */
+.paper-card {
+  animation: cardIn .6s cubic-bezier(.2, .8, .2, 1) backwards;
+}
+
+.pc-stamp {
+  animation: stampDown .55s cubic-bezier(.3, 1.5, .5, 1) .3s backwards;
+}
+
+.pc-invite.show {
+  animation: paneIn .35s ease-out;
+}
+
+.game:not([hidden]) .sheet {
+  animation: sheetIn .55s cubic-bezier(.2, .8, .2, 1) backwards;
+}
+
+.game:not([hidden]) .sheet.theirs {
+  animation-delay: .12s;
+}
+
+@keyframes cardIn {
+  from {
+    opacity: 0;
+    translate: 0 18px;
+  }
+}
+
+@keyframes stampDown {
+  from {
+    opacity: 0;
+    scale: 1.7;
+  }
+}
+
+@keyframes sheetIn {
+  from {
+    opacity: 0;
+    translate: 0 22px;
+  }
+}
+
+/* ---- status text swaps in rather than snapping ---- */
+.swap {
+  animation: textSwap .28s ease-out;
+}
+
+@keyframes textSwap {
+  from {
+    opacity: 0;
+    translate: 0 5px;
+  }
+}
+
+.turn-note[data-state="waiting"] .tn-mark {
+  background: #d9a441;
+  animation: pulseDot 1.6s ease-in-out infinite;
+}
+
+.sheet {
+  transition: box-shadow .4s ease;
+}
+
+/* ---- counters and BINGO letters ---- */
+.bump {
+  display: inline-block;
+  animation: bump .5s cubic-bezier(.3, 1.6, .5, 1);
+}
+
+@keyframes bump {
+  0% {
+    scale: 1.45;
+    color: var(--pen-red);
+  }
+}
+
+.bingo-track span.pop,
+.ob-track span.pop {
+  animation: letterPop .5s cubic-bezier(.3, 1.6, .5, 1);
+}
+
+@keyframes letterPop {
+  0% {
+    scale: .4;
+    opacity: 0;
+  }
+}
+
+/* ---- completed lines are drawn, not faded in ---- */
+.strike.new {
+  animation: strikeDraw .55s cubic-bezier(.65, .05, .3, 1) both;
+}
+
+.strike.col.new {
+  animation-name: strikeDrawV;
+}
+
+@keyframes strikeDraw {
+  from {
+    clip-path: inset(0 100% 0 0);
+  }
+
+  to {
+    clip-path: inset(0);
+  }
+}
+
+@keyframes strikeDrawV {
+  from {
+    clip-path: inset(0 0 100% 0);
+  }
+
+  to {
+    clip-path: inset(0);
+  }
+}
+
+/* ---- the opponent's sheet is uncovered at the end of the round ---- */
+.sheet-cover {
+  transition: opacity .6s ease, visibility .6s ease, translate .6s cubic-bezier(.4, 0, .2, 1);
+}
+
+.sheet-cover.lifted {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  translate: 0 -12px;
+}
+
+/* ---- tactile presses ---- */
+.cell {
+  transition: background .14s ease, border-color .14s ease, transform .12s ease;
+}
+
+.cell:not(:disabled):active {
+  transform: scale(.94);
+}
+
+.btn:active,
+.leave-btn:active,
+.icon-btn:active,
+.resume:active {
+  transform: scale(.97);
+}
+
+/* ---- chat ---- */
+.chat-msg {
+  flex-direction: column;
+}
+
+.chat-msg.mine {
+  align-items: flex-end;
+  --dx: 10px;
+}
+
+.chat-msg.theirs {
+  align-items: flex-start;
+  --dx: -10px;
+}
+
+.chat-msg.new {
+  animation: msgIn .25s cubic-bezier(.2, .9, .3, 1);
+}
+
+@keyframes msgIn {
+  from {
+    opacity: 0;
+    translate: var(--dx, 0) 6px;
+    scale: .96;
   }
 }
