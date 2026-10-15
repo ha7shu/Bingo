@@ -772,16 +772,16 @@ body.turn-them .sheet.theirs .sheet-owner {
   color: var(--ink-3);
 }
 
-.cell:not(:disabled):hover {
+.cell:not(.locked):hover {
   background: #00000008;
   border-color: var(--ink-3)
 }
 
-.cell:not(:disabled):active {
+.cell:not(.locked):active {
   background: #00000016
 }
 
-.cell:disabled {
+.cell.locked {
   cursor: default
 }
 
@@ -2014,22 +2014,13 @@ body.turn-me .sheet.mine {
   white-space: nowrap;
 }
 
-#cf0 .cf-num {
-  color: var(--pen-red);
-}
-
-#cf1 {
-  opacity: .72;
-}
-
 .cf-row.new {
   animation: cfIn .32s ease-out;
 }
 
 @keyframes cfIn {
   from {
-    opacity: 0;
-    transform: translateY(-8px)
+    scale: .88
   }
 }
 
@@ -2256,7 +2247,7 @@ body.turn-me .sheet.mine {
   transition: background .14s ease, border-color .14s ease, transform .12s ease;
 }
 
-.cell:not(:disabled):active {
+.cell:not(.locked):active {
   transform: scale(.94);
 }
 
@@ -2291,5 +2282,62 @@ body.turn-me .sheet.mine {
     opacity: 0;
     translate: var(--dx, 0) 6px;
     scale: .96;
+  }
+}
+
+/* ---- call feed: fixed slots; the card of whoever called last is the bright one ---- */
+.cf-row {
+  transition: opacity .4s ease;
+}
+
+.cf-num {
+  transition: color .4s ease;
+}
+
+.cf-row:not(.latest) {
+  opacity: .72;
+}
+
+.cf-row.latest .cf-num {
+  color: var(--pen-red);
+}
+
+/* ---- invalid tap: shake just the tapped number ---- */
+.cell.shake {
+  animation: shakeX .38s cubic-bezier(.36, .07, .19, .97) both, rejectFlash .5s ease-out;
+}
+
+.cover-inner.shake {
+  animation: shakeX .38s cubic-bezier(.36, .07, .19, .97) both;
+}
+
+@keyframes shakeX {
+
+  10%,
+  90% {
+    translate: -1px 0;
+  }
+
+  20%,
+  80% {
+    translate: 2px 0;
+  }
+
+  30%,
+  50%,
+  70% {
+    translate: -4px 0;
+  }
+
+  40%,
+  60% {
+    translate: 4px 0;
+  }
+}
+
+@keyframes rejectFlash {
+  0% {
+    background: #c4342a2e;
+    border-color: var(--pen-red);
   }
 }

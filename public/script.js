@@ -37,6 +37,10 @@
   const retrigger = (el, cls) => {
     el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls);
   };
+  function rejectTap(el) {
+    if (el) retrigger(el, "shake");
+    buzz([25, 35, 25, 35, 45]);
+  }
   function setNum(el, v) {
     const s = String(v);
     if (el.textContent === s) return;
@@ -610,7 +614,7 @@
     scheduleBoardFit();
   }
 
-  let feedLast = null;
+  let feedShown = [null, null];
   function renderFeed() {
     const list = state.cut.slice();
     let lastBy = null;
@@ -621,24 +625,26 @@
       const ev = state.event;
       lastBy = ev && ev.n === list[list.length - 1] ? ev.by : (state.finished ? state.turn : 1 - state.turn);
     }
-    for (let i = 0; i < 2; i++) {
-      const row = $("cf" + i);
-      const idx = list.length - 1 - i;
-      const num = row.querySelector(".cf-num");
-      const by = row.querySelector(".cf-by");
-      if (idx < 0) { num.textContent = "–"; by.textContent = ""; continue; }
-      const p = i % 2 === 0 ? lastBy : 1 - lastBy;
-      num.textContent = list[idx];
-      by.textContent = p === myPlayer ? "You" : state.names[p];
+
+    // Calls alternate strictly: newest belongs to lastBy, the one before to the other player.
+    const lastNum = [null, null];
+    if (list.length) {
+      lastNum[lastBy] = list[list.length - 1];
+      if (list.length > 1) lastNum[1 - lastBy] = list[list.length - 2];
     }
-    const newest = list.length ? list[list.length - 1] : null;
-    if (newest !== feedLast) {
-      feedLast = newest;
-      if (newest != null) {
-        const r = $("cf0");
-        r.classList.remove("new"); void r.offsetWidth; r.classList.add("new");
+
+    // Slot 0 is always me, slot 1 is always the opponent.
+    [[0, myPlayer], [1, 1 - myPlayer]].forEach(([slot, p]) => {
+      const row = $("cf" + slot);
+      const n = lastNum[p];
+      row.querySelector(".cf-num").textContent = n != null ? n : "–";
+      row.querySelector(".cf-by").textContent = p === myPlayer ? "You" : state.names[p];
+      row.classList.toggle("latest", list.length > 0 && p === lastBy);
+      if (n !== feedShown[slot]) {
+        feedShown[slot] = n;
+        if (n != null && !firstState) retrigger(row, "new");
       }
-    }
+    });
   }
 
   let _wasFinished = false;
@@ -694,6 +700,8 @@
       if (isOwn && pendingN === n) cls += " pending";
       if (isOwn && !isCut && !myTurn) cls += " disabled";
       if (isCut && n === freshN) cls += " fresh";
+      const locked = !isOwn || !myTurn || isCut;
+      if (locked) cls += " locked";
       if (b.className !== cls) b.className = cls;
 
       // While the intro roll is running, leave the displayed text alone —
@@ -707,10 +715,10 @@
       const label = `${n}, ${isCut ? "crossed off" : "uncut"}${isOwn && !isCut && myTurn ? ", press to call" : ""}`;
       if (b.getAttribute("aria-label") !== label) b.setAttribute("aria-label", label);
 
-      b.disabled = !isOwn || !myTurn;
+      b.setAttribute("aria-disabled", locked ? "true" : "false");
       b.onclick = () => {
-        if (!myTurn || isCut || pendingN != null) return;
-        if (!send({ type: "call", number: n })) return;
+        if (!isOwn || !myTurn || isCut || pendingN != null) { rejectTap(b); return; }
+        if (!send({ type: "call", number: n })) { rejectTap(b); return; }
         sfx.scratch();
         pendingN = n;
         freshN = n;
@@ -1008,6 +1016,8 @@
     try { await navigator.clipboard.writeText(`Join my BINGO game: ${inviteUrl()}`); toast("Invite copied!"); }
     catch { toast(inviteUrl()); }
   };
+
+  $("cover2").addEventListener("click", () => rejectTap($("cover2").querySelector(".cover-inner")));
 
   $("playAgain").onclick = () => send({ type: "restart" });
 
