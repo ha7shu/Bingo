@@ -70,10 +70,35 @@
   /* ============================== audio ============================== */
   try { muted = localStorage.getItem(MUTE_KEY) === "1"; } catch { }
 
+  // Real pencil-on-paper recording. Decoded once; each tap plays a random
+  // slice of it so no two strokes sound identical.
+  const PENCIL_URL = "pencil_sound_short.mp3";
+  let pencilBuf = null, pencilGain = 1, pencilLoading = false;
+
+  function loadPencilSample() {
+    if (pencilBuf || pencilLoading || !ac) return;
+    pencilLoading = true;
+    fetch(PENCIL_URL)
+      .then(r => { if (!r.ok) throw new Error("HTTP " + r.status); return r.arrayBuffer(); })
+      .then(b => ac.decodeAudioData(b))
+      .then(buf => {
+        // The recording is quiet — normalise to a sensible loudness.
+        const d = buf.getChannelData(0);
+        let sum = 0;
+        for (let i = 0; i < d.length; i++) sum += d[i] * d[i];
+        const rms = Math.sqrt(sum / d.length);
+        pencilGain = Math.min(14, 0.14 / Math.max(rms, 0.002));
+        pencilBuf = buf;
+      })
+      .catch(() => { /* fall back to the synthesised stroke */ })
+      .finally(() => { pencilLoading = false; });
+  }
+
   const audio = () => {
     if (!ac) {
       try { ac = new (window.AudioContext || window.webkitAudioContext)(); }
       catch { return null; }
+      loadPencilSample();
     }
     if (ac.state === "suspended") ac.resume();
     return ac;
@@ -98,63 +123,85 @@
 
   function pencil() {
     const a = audio(); if (!a || muted) return;
+    if (!pencilBuf) { loadPencilSample(); return synthPencil(); }
+
+    const t = a.currentTime;
+    const rate = 0.95 + Math.random() * 0.12;
+    const dur = 0.26 + Math.random() * 0.14;           // one quick stroke
+    const srcDur = dur * rate;
+    const maxOff = Math.max(0, pencilBuf.duration - srcDur - 0.05);
+    const off = 0.03 + Math.random() * maxOff;         // random slice
+
+    const src = a.createBufferSource();
+    src.buffer = pencilBuf;
+    src.playbackRate.value = rate;
+
+    const hp = a.createBiquadFilter();                 // trim low rumble
+    hp.type = "highpass"; hp.frequency.value = 180;
+
+    const g = a.createGain();
+    const peak = Math.min(1, pencilGain * (0.85 + Math.random() * 0.3)) * 0.9;
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(peak, t + 0.02);
+    g.gain.setValueAtTime(peak, t + Math.max(0.03, dur - 0.12));
+    g.gain.linearRampToValueAtTime(0.0001, t + dur);
+
+    src.connect(hp); hp.connect(g); g.connect(a.destination);
+    src.start(t, off, srcDur + 0.02);
+    src.stop(t + dur + 0.03);
+  }
+
+  // Original synthesised stroke — kept as a fallback if the sample can't load.
+  function synthPencil() {
+    const a = audio(); if (!a || muted) return;
+    const sr = a.sampleRate;
     const t = a.currentTime;
 
-    const dur = 0.28 + Math.random() * 0.14;
-    const frames = Math.max(1, Math.floor(a.sampleRate * dur));
-    const buf = a.createBuffer(1, frames, a.sampleRate);
+    const dur = 0.15 + Math.random() * 0.09;          // 150–240 ms stroke
+    const frames = Math.max(1, Math.floor(sr * dur));
+    const buf = a.createBuffer(1, frames, sr);
     const d = buf.getChannelData(0);
 
-    const p1 = Math.random() * Math.PI * 2;
-    const p2 = Math.random() * Math.PI * 2;
-    const p3 = Math.random() * Math.PI * 2;
-    const p4 = Math.random() * Math.PI * 2;
-
-    const r1 = 30 + Math.random() * 12;
-    const r2 = 71 + Math.random() * 18;
-    const r3 = 137 + Math.random() * 30;
-    const r4 = 9 + Math.random() * 4;
+    // Three non-harmonic flutter rates make the grain of lead on paper.
+    const p1 = Math.random() * 6.283, p2 = Math.random() * 6.283, p3 = Math.random() * 6.283;
+    const f1 = 55 + Math.random() * 25;               // cycles across the stroke
+    const f2 = 91 + Math.random() * 40;
+    const f3 = 148 + Math.random() * 60;
 
     for (let i = 0; i < frames; i++) {
       const p = i / frames;
-      const env = p < 0.08 ? p / 0.08 : Math.pow(1 - (p - 0.08) / 0.92, 1.15);
-      const wobble =
-        0.55 +
-        0.18 * Math.sin(p * r1 + p1) +
-        0.13 * Math.sin(p * r2 + p2) +
-        0.09 * Math.sin(p * r3 + p3) +
-        0.05 * Math.sin(p * r4 + p4);
-      d[i] = (Math.random() * 2 - 1) * env * wobble;
+      const env = p < 0.02 ? p / 0.02 : Math.pow(1 - (p - 0.02) / 0.98, 1.35);
+      const grain =
+        1 +
+        0.34 * Math.sin(p * 6.283 * f1 + p1) +
+        0.24 * Math.sin(p * 6.283 * f2 + p2) +
+        0.18 * Math.sin(p * 6.283 * f3 + p3);
+      d[i] = (Math.random() * 2 - 1) * env * grain;
     }
-    for (let i = 0; i < frames; i++) d[i] = Math.tanh(d[i] * 1.1) * 0.7;
+    for (let i = 0; i < frames; i++) d[i] = Math.tanh(d[i] * 1.4) * 0.8;
 
     const src = a.createBufferSource();
     src.buffer = buf;
-
-    const bp = a.createBiquadFilter();
-    bp.type = "bandpass";
-    bp.Q.value = 1.4;
-    const bpStart = 2600 + Math.random() * 400;
-    const bpEnd = 1400 + Math.random() * 300;
-    bp.frequency.setValueAtTime(bpStart, t);
-    bp.frequency.exponentialRampToValueAtTime(bpEnd, t + dur);
+    src.playbackRate.value = 0.94 + Math.random() * 0.14;
 
     const hp = a.createBiquadFilter();
-    hp.type = "highpass";
-    hp.frequency.value = 480;
-    hp.Q.value = 0.6;
+    hp.type = "highpass"; hp.frequency.value = 320; hp.Q.value = 0.7;
 
-    const lp = a.createBiquadFilter();
-    lp.type = "lowpass";
-    lp.frequency.value = 5200;
-    lp.Q.value = 0.5;
+    const bite = a.createBiquadFilter();               // paper "bite"
+    bite.type = "peaking"; bite.frequency.value = 3000;
+    bite.gain.value = 6; bite.Q.value = 0.9;
+
+    const lp = a.createBiquadFilter();                 // stroke trails off
+    lp.type = "lowpass"; lp.Q.value = 0.7;
+    lp.frequency.setValueAtTime(7200, t);
+    lp.frequency.exponentialRampToValueAtTime(3800, t + dur);
 
     const g = a.createGain();
     g.gain.setValueAtTime(0.0001, t);
-    g.gain.exponentialRampToValueAtTime(0.42, t + 0.025);
+    g.gain.exponentialRampToValueAtTime(0.30, t + 0.006);
     g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
 
-    src.connect(hp); hp.connect(bp); bp.connect(lp); lp.connect(g); g.connect(a.destination);
+    src.connect(hp); hp.connect(bite); bite.connect(lp); lp.connect(g); g.connect(a.destination);
     src.start(t); src.stop(t + dur + 0.03);
   }
 
@@ -170,7 +217,6 @@
       );
     },
     oppLine() { tone(G4, 0, .2, "sine", .07); tone(D4, .13, .28, "sine", .07); },
-    turn() { tone(E5, 0, .28, "sine", .09); tone(A4, .04, .34, "sine", .05); },
     chatIn() { tone(1318.5, 0, .10, "sine", .05); tone(1760, .07, .14, "sine", .04); },
     chatOut() { tone(880, 0, .07, "triangle", .04); },
     win() {
@@ -245,9 +291,6 @@
 
     if (drew) toast("It's a draw — both sheets reached five lines");
 
-    if (state.turn === myPlayer && prev.turn !== myPlayer && !state.finished) {
-      setTimeout(() => sfx.turn(), 260);
-    }
   }
 
   /* ============================== chat =============================== */
