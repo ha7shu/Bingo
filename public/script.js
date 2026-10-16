@@ -12,6 +12,11 @@
   let offlineShown = false;
   let lastNoteText = null;
 
+  // Connection liveness
+  let lastMsgAt = Date.now();
+  let reconnectTimer = null;
+  let callTimer = null;
+
   let muted = false;
   let ac = null;
 
@@ -73,12 +78,14 @@
   // Real pencil-on-paper recording. Decoded once; each tap plays a random
   // slice of it so no two strokes sound identical.
   const PENCIL_URL = "pencil_sound_short.mp3";
-  let pencilBuf = null, pencilGain = 1, pencilLoading = false;
+  const PENCIL_LEN = 0.45;     // seconds; every stroke is this long (raise for even longer)
+  const PENCIL_OFFSET = 0.02;  // where in the mp3 the stroke starts
+  let pencilBuf = null, pencilGain = 1, pencilPromise = null, pencilFailed = false;
 
   function loadPencilSample() {
-    if (pencilBuf || pencilLoading || !ac) return;
-    pencilLoading = true;
-    fetch(PENCIL_URL)
+    if (pencilBuf || pencilFailed || !ac) return pencilPromise;
+    if (pencilPromise) return pencilPromise;
+    pencilPromise = fetch(PENCIL_URL)
       .then(r => { if (!r.ok) throw new Error("HTTP " + r.status); return r.arrayBuffer(); })
       .then(b => ac.decodeAudioData(b))
       .then(buf => {
@@ -90,8 +97,8 @@
         pencilGain = Math.min(14, 0.14 / Math.max(rms, 0.002));
         pencilBuf = buf;
       })
-      .catch(() => { /* fall back to the synthesised stroke */ })
-      .finally(() => { pencilLoading = false; });
+      .catch(() => { pencilFailed = true; });
+    return pencilPromise;
   }
 
   const audio = () => {
@@ -121,34 +128,39 @@
     o.start(t); o.stop(t + dur + .08);
   }
 
-  function pencil() {
-    const a = audio(); if (!a || muted) return;
-    if (!pencilBuf) { loadPencilSample(); return synthPencil(); }
-
+  function playPencil(a) {
     const t = a.currentTime;
-    const rate = 0.95 + Math.random() * 0.12;
-    const dur = 0.26 + Math.random() * 0.14;           // one quick stroke
-    const srcDur = dur * rate;
-    const maxOff = Math.max(0, pencilBuf.duration - srcDur - 0.05);
-    const off = 0.03 + Math.random() * maxOff;         // random slice
+    const dur = Math.max(0.05, Math.min(PENCIL_LEN, pencilBuf.duration - PENCIL_OFFSET - 0.02));
 
     const src = a.createBufferSource();
     src.buffer = pencilBuf;
-    src.playbackRate.value = rate;
 
     const hp = a.createBiquadFilter();                 // trim low rumble
     hp.type = "highpass"; hp.frequency.value = 180;
 
     const g = a.createGain();
-    const peak = Math.min(1, pencilGain * (0.85 + Math.random() * 0.3)) * 0.9;
+    const peak = Math.min(1, pencilGain) * 0.9;
     g.gain.setValueAtTime(0.0001, t);
-    g.gain.linearRampToValueAtTime(peak, t + 0.02);
-    g.gain.setValueAtTime(peak, t + Math.max(0.03, dur - 0.12));
+    g.gain.linearRampToValueAtTime(peak, t + 0.015);
+    g.gain.setValueAtTime(peak, t + Math.max(0.02, dur - 0.1));
     g.gain.linearRampToValueAtTime(0.0001, t + dur);
 
     src.connect(hp); hp.connect(g); g.connect(a.destination);
-    src.start(t, off, srcDur + 0.02);
+    src.start(t, PENCIL_OFFSET, dur + 0.02);
     src.stop(t + dur + 0.03);
+  }
+
+  // One consistent stroke: the real sample, same length every time.
+  // If the sample is still loading, wait for it instead of playing the synth.
+  function pencil() {
+    const a = audio(); if (!a || muted) return;
+    if (pencilBuf) return playPencil(a);
+    if (pencilFailed) return synthPencil();
+    const p = loadPencilSample();
+    if (p) p.then(() => {
+      if (muted) return;
+      if (pencilBuf) playPencil(audio()); else synthPencil();
+    });
   }
 
   // Original synthesised stroke — kept as a fallback if the sample can't load.
@@ -210,13 +222,13 @@
 
   const sfx = {
     scratch: pencil,
-    line(steps) {
+    line(steps, off = 0) {
       const seq = [C5, E5, G5, A5, C6];
       seq.slice(0, Math.min(seq.length, 2 + steps)).forEach((f, i) =>
-        tone(f, i * .08, .35, "sine", .09)
+        tone(f, off + i * .08, .35, "sine", .09)
       );
     },
-    oppLine() { tone(G4, 0, .2, "sine", .07); tone(D4, .13, .28, "sine", .07); },
+    oppLine(off = 0) { tone(G4, off, .2, "sine", .07); tone(D4, off + .13, .28, "sine", .07); },
     chatIn() { tone(1318.5, 0, .10, "sine", .05); tone(1760, .07, .14, "sine", .04); },
     chatOut() { tone(880, 0, .07, "triangle", .04); },
     win() {
@@ -278,15 +290,19 @@
     const oppDelta = state.lines[1 - myPlayer] - prev.lines[1 - myPlayer];
     const drew = state.finished && state.winner == null && !prev.finished;
 
+    // The pencil always plays for the opponent's call, even when it completes a line.
+    // (Your own taps play it instantly in the cell onclick.)
+    const theirCall = ev.n != null && ev.by !== myPlayer;
+    if (theirCall) sfx.scratch();
+    const lag = theirCall ? 0.3 : 0.12;   // let the pencil be heard before the chime
+
     if (myDelta > 0) {
       if (!drew) toast(`You completed a line — ${state.lines[myPlayer]}/5`);
-      sfx.line(myDelta);
+      sfx.line(myDelta, lag);
       buzz([40, 30, 60]);
     } else if (oppDelta > 0) {
       if (!drew) toast(`${state.names[1 - myPlayer]} completed a line — ${state.lines[1 - myPlayer]}/5`);
-      sfx.oppLine();
-    } else if (ev.n != null && ev.by !== myPlayer) {
-      sfx.scratch();
+      sfx.oppLine(lag);
     }
 
     if (drew) toast("It's a draw — both sheets reached five lines");
@@ -428,6 +444,7 @@
     ws = new WebSocket(socketURL());
 
     ws.onopen = () => {
+      lastMsgAt = Date.now();
       reconnectDelay = 1000;
       offlineShown = false;
       const s = loadSession();
@@ -449,7 +466,7 @@
       if (!offlineShown) { offlineShown = true; toast("Connection lost — reconnecting…"); }
       const d = reconnectDelay;
       reconnectDelay = Math.min(15000, Math.round(reconnectDelay * 1.7));
-      setTimeout(connect, d);
+      reconnectTimer = setTimeout(connect, d);
     };
     ws.onerror = () => { };
 
@@ -457,6 +474,9 @@
       let m;
       try { m = JSON.parse(e.data); }
       catch { return; }
+
+      lastMsgAt = Date.now();
+      if (m.type === "pong") return;
 
       if (m.type === "error") {
         if (pendingN != null) { pendingN = null; render(); }
@@ -527,6 +547,41 @@
       }
     };
   }
+
+  /* ======================== connection liveness ======================= */
+  // Drop the current socket (even a silently dead one) and open a fresh one.
+  // The rejoin that follows brings back the authoritative game state.
+  function forceReconnect() {
+    if (leaving) return;
+    const old = ws;
+    if (old) {
+      old.onopen = old.onmessage = old.onclose = old.onerror = null;
+      try { old.close(); } catch { }
+    }
+    clearTimeout(callTimer);
+    if (pendingN != null) { pendingN = null; if (state) render(); }
+    clearTimeout(reconnectTimer);
+    connect();
+  }
+
+  function checkAlive() {
+    if (leaving || !ws) return;
+    if (ws.readyState === WebSocket.CONNECTING) return;
+    if (ws.readyState !== WebSocket.OPEN) return forceReconnect();
+    const mark = lastMsgAt;
+    try { ws.send(JSON.stringify({ type: "ping" })); } catch { }
+    setTimeout(() => { if (lastMsgAt === mark) forceReconnect(); }, 2500);
+  }
+
+  setInterval(() => {
+    if (leaving || !ws || ws.readyState !== WebSocket.OPEN) return;
+    if (Date.now() - lastMsgAt > 25000) return forceReconnect();
+    try { ws.send(JSON.stringify({ type: "ping" })); } catch { }
+  }, 8000);
+
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) checkAlive(); });
+  window.addEventListener("online", checkAlive);
+  window.addEventListener("pageshow", checkAlive);
 
   function showInvite() {
     $("inviteCard").classList.add("show");
@@ -764,6 +819,8 @@
         if (!send({ type: "call", number: n })) { rejectTap(b); return; }
         sfx.scratch();
         pendingN = n;
+        clearTimeout(callTimer);
+        callTimer = setTimeout(() => { if (pendingN === n) forceReconnect(); }, 4000);
         freshN = n;
         clearTimeout(freshT);
         freshT = setTimeout(() => { freshN = null; }, 700);
@@ -949,12 +1006,12 @@
   function celebrate() {
     // Draw: no winner, no confetti, no defeat jingle — just a neutral tone.
     if (state.winner !== 0 && state.winner !== 1) {
-      sfx.draw();
+      setTimeout(sfx.draw, 350);
       buzz([100, 60, 100]);
       return;
     }
     const me = state.winner === myPlayer;
-    me ? sfx.win() : sfx.lose();
+    setTimeout(me ? sfx.win : sfx.lose, 350);
     buzz(me ? [80, 50, 80, 50, 200] : [200]);
     if (me) confetti();
   }

@@ -339,7 +339,7 @@ const broadcast = room => room.connected.forEach((ws, i) => send(ws, publicState
 const error = (ws, message) => send(ws, { type: "error", message });
 
 /* --------------------------- ws connection --------------------------- */
-const VALID_TYPES = new Set(["create", "join", "rejoin", "call", "restart", "chat"]);
+const VALID_TYPES = new Set(["create", "join", "rejoin", "call", "restart", "chat", "ping"]);
 
 wss.on("connection", (ws, req) => {
   const ip = clientIp(req);
@@ -363,6 +363,9 @@ wss.on("connection", (ws, req) => {
     try { msg = JSON.parse(raw.toString()); }
     catch { return error(ws, "Invalid message."); }
     if (!msg || typeof msg !== "object" || !VALID_TYPES.has(msg.type)) return error(ws, "Unknown message type.");
+
+    /* -------- ping (client liveness check) -------- */
+    if (msg.type === "ping") return send(ws, { type: "pong" });
 
     /* -------- create -------- */
     if (msg.type === "create") {
@@ -543,7 +546,7 @@ setInterval(() => {
     ws.isAlive = false;
     ws.ping();
   });
-}, 30_000).unref();
+}, 15_000).unref();
 
 const shutdown = () => { try { flush(true); } catch { } process.exit(0); };
 process.on("SIGINT", shutdown);
