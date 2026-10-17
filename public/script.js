@@ -103,16 +103,19 @@
   }
 
   /* ---------------- pencil on paper (fully synthesised) ----------------
-     Goal: a long, smooth "kssssssh", not a clicky "ksht".
-       - no tap / no crackle clicks (those make the hard "t")
-       - long strokes with soft fade-in and fade-out
-       - sustained band-limited noise, with only a gentle stick-slip texture
-     Each cross-off = two overlapping strokes (the two diagonals of the X).
-     TUNING: PENCIL_VOL = loudness; stroke lengths are in pencil();
-     SCRATCH_DEPTH = how raspy/gritty (0 = smooth hiss, 1 = very scratchy).
+     A real graphite stroke is not a smooth hiss. It is:
+       1. gritty, band-limited noise (graphite grains catching paper fibres)
+       2. "stick-slip": the tip grabs and releases ~50-90 times a second,
+          which gives the rasping, ratchety texture
+       3. a speed profile: the hand accelerates then slows, so loudness and
+          brightness rise and fall across the stroke
+       4. a soft, low "tap" when the tip lands, and a faint paper body
+     Each cross-off is two strokes (the two diagonals of the X), every one
+     randomised so no two taps sound identical. No audio file needed.
+     TUNING: raise/lower PENCIL_VOL; make strokes longer/shorter by changing
+     the dur values in pencil().
   ------------------------------------------------------------------------ */
   const PENCIL_VOL = 0.9;
-  const SCRATCH_DEPTH = 0.35;
 
   function pencilStroke(a, t, dur, reverse) {
     const sr = a.sampleRate;
@@ -120,33 +123,35 @@
     const buf = a.createBuffer(1, n, sr);
     const d = buf.getChannelData(0);
 
-    const skew = 0.85 + Math.random() * 0.3;
-    const slipRate = 55 + Math.random() * 35;
+    const skew = 0.8 + Math.random() * 0.5;           // where the hand is fastest
+    const slipRate = 48 + Math.random() * 40;         // stick-slip frequency (Hz)
     let slipPh = Math.random();
-    let grain = 0.7, grainGoal = 0.7, grainLeft = 0;
+    let grain = 0.6, grainGoal = 0.6, grainLeft = 0;
     let prev = 0;
+    const tapLen = Math.floor(sr * 0.009);
 
     for (let i = 0; i < n; i++) {
       const q = reverse ? 1 - i / n : i / n;
-      // Broad, soft hump: slow fade-in, long sustain, slow fade-out.
-      const v = Math.pow(Math.max(0, Math.sin(Math.PI * Math.pow(q, skew))), 0.45);
+      const v = Math.pow(Math.max(0, Math.sin(Math.PI * Math.pow(q, skew))), 0.75);
 
-      slipPh += (slipRate * (0.6 + 0.6 * v)) / sr;
-      const saw = slipPh - Math.floor(slipPh);
-      const slip = (1 - SCRATCH_DEPTH) + SCRATCH_DEPTH * Math.pow(1 - saw, 1.4);
+      slipPh += (slipRate * (0.5 + v)) / sr;          // faster hand -> faster slips
+      const slip = 0.4 + 0.6 * Math.pow(1 - (slipPh - Math.floor(slipPh)), 1.6);
 
-      if (grainLeft-- <= 0) {
-        grainGoal = 0.55 + Math.random() * 0.45;
-        grainLeft = Math.floor(sr / (300 + Math.random() * 300));
+      if (grainLeft-- <= 0) {                         // ~500-1100 Hz grit flutter
+        grainGoal = 0.3 + Math.random() * 0.7;
+        grainLeft = Math.floor(sr / (500 + Math.random() * 600));
       }
-      grain += (grainGoal - grain) * 0.12;
+      grain += (grainGoal - grain) * 0.25;
 
-      const w = Math.random() * 2 - 1;
-      const bright = w - prev * 0.5; prev = w;
-      d[i] = bright * v * slip * grain * 0.8;
+      let w = Math.random() * 2 - 1;
+      if (Math.random() < 0.015) w += (Math.random() * 2 - 1) * 2.2;  // crackle
+      const bright = w - prev * 0.6; prev = w;        // tilt the noise bright
+      let x = bright * v * slip * grain;
+      if (i < tapLen) x += (Math.random() * 2 - 1) * 0.6 * (1 - i / tapLen);  // tip landing
+      d[i] = Math.tanh(x * 1.3) * 0.75;
     }
 
-    const rate = 0.96 + Math.random() * 0.08;
+    const rate = 0.94 + Math.random() * 0.14;
     const len = dur / rate;
 
     const src = a.createBufferSource();
@@ -154,34 +159,35 @@
     src.playbackRate.value = rate;
 
     const hp = a.createBiquadFilter();
-    hp.type = "highpass"; hp.frequency.value = 1800; hp.Q.value = 0.6;
-    const bite = a.createBiquadFilter();
-    bite.type = "peaking"; bite.frequency.value = 4200; bite.gain.value = 3; bite.Q.value = 0.8;
-    const lp = a.createBiquadFilter();                // "sh" sweeps up then settles
-    lp.type = "lowpass"; lp.Q.value = 0.5;
-    lp.frequency.setValueAtTime(4200, t);
-    lp.frequency.linearRampToValueAtTime(6800, t + len * 0.5);
-    lp.frequency.linearRampToValueAtTime(3800, t + len);
+    hp.type = "highpass"; hp.frequency.value = 1400; hp.Q.value = 0.7;
+    const peak = a.createBiquadFilter();              // graphite "bite"
+    peak.type = "peaking"; peak.frequency.value = 3300; peak.gain.value = 5; peak.Q.value = 0.9;
+    const lp = a.createBiquadFilter();                // brightness follows hand speed
+    lp.type = "lowpass"; lp.Q.value = 0.6;
+    lp.frequency.setValueAtTime(5000, t);
+    lp.frequency.linearRampToValueAtTime(7500, t + len * 0.45);
+    lp.frequency.linearRampToValueAtTime(4000, t + len);
+
+    const body = a.createBiquadFilter();              // paper body + tap thump
+    body.type = "lowpass"; body.frequency.value = 850;
+    const bodyG = a.createGain(); bodyG.gain.value = 0.3;
 
     const out = a.createGain();
-    const peak = PENCIL_VOL * (0.9 + Math.random() * 0.2);
-    out.gain.setValueAtTime(0.0001, t);
-    out.gain.linearRampToValueAtTime(peak, t + len * 0.18);
-    out.gain.setValueAtTime(peak, t + len * 0.62);
-    out.gain.linearRampToValueAtTime(0.0001, t + len);
+    out.gain.value = PENCIL_VOL * (0.85 + Math.random() * 0.3);
 
-    src.connect(hp); hp.connect(bite); bite.connect(lp); lp.connect(out);
+    src.connect(hp); hp.connect(peak); peak.connect(lp); lp.connect(out);
+    src.connect(body); body.connect(bodyG); bodyG.connect(out);
     out.connect(a.destination);
     src.start(t);
     src.stop(t + len + 0.02);
   }
 
-  // One cross-off = two long strokes, the second starting as the first fades.
+  // One cross-off = two strokes, like drawing an X.
   function pencil() {
     const a = audio(); if (!a || muted) return;
     const t = a.currentTime + 0.004;
-    pencilStroke(a, t, 0.30 + Math.random() * 0.05, false);
-    pencilStroke(a, t + 0.22, 0.28 + Math.random() * 0.05, true);
+    pencilStroke(a, t, 0.115 + Math.random() * 0.04, false);
+    pencilStroke(a, t + 0.14, 0.095 + Math.random() * 0.04, true);
   }
 
   const C4 = 261.63, D4 = 293.66, E4 = 329.63, G4 = 392, A4 = 440;
