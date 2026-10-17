@@ -16,6 +16,7 @@
   let lastMsgAt = Date.now();
   let reconnectTimer = null;
   let callTimer = null;
+  let wakeTimer = null;
 
   let muted = false;
   let ac = null;
@@ -75,37 +76,10 @@
   /* ============================== audio ============================== */
   try { muted = localStorage.getItem(MUTE_KEY) === "1"; } catch { }
 
-  // Real pencil-on-paper recording. Decoded once; each tap plays a random
-  // slice of it so no two strokes sound identical.
-  const PENCIL_URL = "pencil_sound_short.mp3";
-  const PENCIL_LEN = 0.45;     // seconds; every stroke is this long (raise for even longer)
-  const PENCIL_OFFSET = 0.02;  // where in the mp3 the stroke starts
-  let pencilBuf = null, pencilGain = 1, pencilPromise = null, pencilFailed = false;
-
-  function loadPencilSample() {
-    if (pencilBuf || pencilFailed || !ac) return pencilPromise;
-    if (pencilPromise) return pencilPromise;
-    pencilPromise = fetch(PENCIL_URL)
-      .then(r => { if (!r.ok) throw new Error("HTTP " + r.status); return r.arrayBuffer(); })
-      .then(b => ac.decodeAudioData(b))
-      .then(buf => {
-        // The recording is quiet — normalise to a sensible loudness.
-        const d = buf.getChannelData(0);
-        let sum = 0;
-        for (let i = 0; i < d.length; i++) sum += d[i] * d[i];
-        const rms = Math.sqrt(sum / d.length);
-        pencilGain = Math.min(14, 0.14 / Math.max(rms, 0.002));
-        pencilBuf = buf;
-      })
-      .catch(() => { pencilFailed = true; });
-    return pencilPromise;
-  }
-
   const audio = () => {
     if (!ac) {
       try { ac = new (window.AudioContext || window.webkitAudioContext)(); }
       catch { return null; }
-      loadPencilSample();
     }
     if (ac.state === "suspended") ac.resume();
     return ac;
@@ -128,93 +102,92 @@
     o.start(t); o.stop(t + dur + .08);
   }
 
-  function playPencil(a) {
-    const t = a.currentTime;
-    const dur = Math.max(0.05, Math.min(PENCIL_LEN, pencilBuf.duration - PENCIL_OFFSET - 0.02));
+  /* ---------------- pencil on paper (fully synthesised) ----------------
+     A real graphite stroke is not a smooth hiss. It is:
+       1. gritty, band-limited noise (graphite grains catching paper fibres)
+       2. "stick-slip": the tip grabs and releases ~50-90 times a second,
+          which gives the rasping, ratchety texture
+       3. a speed profile: the hand accelerates then slows, so loudness and
+          brightness rise and fall across the stroke
+       4. a soft, low "tap" when the tip lands, and a faint paper body
+     Each cross-off is two strokes (the two diagonals of the X), every one
+     randomised so no two taps sound identical. No audio file needed.
+     TUNING: raise/lower PENCIL_VOL; make strokes longer/shorter by changing
+     the dur values in pencil().
+  ------------------------------------------------------------------------ */
+  const PENCIL_VOL = 0.9;
 
-    const src = a.createBufferSource();
-    src.buffer = pencilBuf;
-
-    const hp = a.createBiquadFilter();                 // trim low rumble
-    hp.type = "highpass"; hp.frequency.value = 180;
-
-    const g = a.createGain();
-    const peak = Math.min(1, pencilGain) * 0.9;
-    g.gain.setValueAtTime(0.0001, t);
-    g.gain.linearRampToValueAtTime(peak, t + 0.015);
-    g.gain.setValueAtTime(peak, t + Math.max(0.02, dur - 0.1));
-    g.gain.linearRampToValueAtTime(0.0001, t + dur);
-
-    src.connect(hp); hp.connect(g); g.connect(a.destination);
-    src.start(t, PENCIL_OFFSET, dur + 0.02);
-    src.stop(t + dur + 0.03);
-  }
-
-  // One consistent stroke: the real sample, same length every time.
-  // If the sample is still loading, wait for it instead of playing the synth.
-  function pencil() {
-    const a = audio(); if (!a || muted) return;
-    if (pencilBuf) return playPencil(a);
-    if (pencilFailed) return synthPencil();
-    const p = loadPencilSample();
-    if (p) p.then(() => {
-      if (muted) return;
-      if (pencilBuf) playPencil(audio()); else synthPencil();
-    });
-  }
-
-  // Original synthesised stroke — kept as a fallback if the sample can't load.
-  function synthPencil() {
-    const a = audio(); if (!a || muted) return;
+  function pencilStroke(a, t, dur, reverse) {
     const sr = a.sampleRate;
-    const t = a.currentTime;
-
-    const dur = 0.15 + Math.random() * 0.09;          // 150–240 ms stroke
-    const frames = Math.max(1, Math.floor(sr * dur));
-    const buf = a.createBuffer(1, frames, sr);
+    const n = Math.max(8, Math.floor(sr * dur));
+    const buf = a.createBuffer(1, n, sr);
     const d = buf.getChannelData(0);
 
-    // Three non-harmonic flutter rates make the grain of lead on paper.
-    const p1 = Math.random() * 6.283, p2 = Math.random() * 6.283, p3 = Math.random() * 6.283;
-    const f1 = 55 + Math.random() * 25;               // cycles across the stroke
-    const f2 = 91 + Math.random() * 40;
-    const f3 = 148 + Math.random() * 60;
+    const skew = 0.8 + Math.random() * 0.5;           // where the hand is fastest
+    const slipRate = 48 + Math.random() * 40;         // stick-slip frequency (Hz)
+    let slipPh = Math.random();
+    let grain = 0.6, grainGoal = 0.6, grainLeft = 0;
+    let prev = 0;
+    const tapLen = Math.floor(sr * 0.009);
 
-    for (let i = 0; i < frames; i++) {
-      const p = i / frames;
-      const env = p < 0.02 ? p / 0.02 : Math.pow(1 - (p - 0.02) / 0.98, 1.35);
-      const grain =
-        1 +
-        0.34 * Math.sin(p * 6.283 * f1 + p1) +
-        0.24 * Math.sin(p * 6.283 * f2 + p2) +
-        0.18 * Math.sin(p * 6.283 * f3 + p3);
-      d[i] = (Math.random() * 2 - 1) * env * grain;
+    for (let i = 0; i < n; i++) {
+      const q = reverse ? 1 - i / n : i / n;
+      const v = Math.pow(Math.max(0, Math.sin(Math.PI * Math.pow(q, skew))), 0.75);
+
+      slipPh += (slipRate * (0.5 + v)) / sr;          // faster hand -> faster slips
+      const slip = 0.4 + 0.6 * Math.pow(1 - (slipPh - Math.floor(slipPh)), 1.6);
+
+      if (grainLeft-- <= 0) {                         // ~500-1100 Hz grit flutter
+        grainGoal = 0.3 + Math.random() * 0.7;
+        grainLeft = Math.floor(sr / (500 + Math.random() * 600));
+      }
+      grain += (grainGoal - grain) * 0.25;
+
+      let w = Math.random() * 2 - 1;
+      if (Math.random() < 0.015) w += (Math.random() * 2 - 1) * 2.2;  // crackle
+      const bright = w - prev * 0.6; prev = w;        // tilt the noise bright
+      let x = bright * v * slip * grain;
+      if (i < tapLen) x += (Math.random() * 2 - 1) * 0.6 * (1 - i / tapLen);  // tip landing
+      d[i] = Math.tanh(x * 1.3) * 0.75;
     }
-    for (let i = 0; i < frames; i++) d[i] = Math.tanh(d[i] * 1.4) * 0.8;
+
+    const rate = 0.94 + Math.random() * 0.14;
+    const len = dur / rate;
 
     const src = a.createBufferSource();
     src.buffer = buf;
-    src.playbackRate.value = 0.94 + Math.random() * 0.14;
+    src.playbackRate.value = rate;
 
     const hp = a.createBiquadFilter();
-    hp.type = "highpass"; hp.frequency.value = 320; hp.Q.value = 0.7;
+    hp.type = "highpass"; hp.frequency.value = 1400; hp.Q.value = 0.7;
+    const peak = a.createBiquadFilter();              // graphite "bite"
+    peak.type = "peaking"; peak.frequency.value = 3300; peak.gain.value = 5; peak.Q.value = 0.9;
+    const lp = a.createBiquadFilter();                // brightness follows hand speed
+    lp.type = "lowpass"; lp.Q.value = 0.6;
+    lp.frequency.setValueAtTime(5000, t);
+    lp.frequency.linearRampToValueAtTime(7500, t + len * 0.45);
+    lp.frequency.linearRampToValueAtTime(4000, t + len);
 
-    const bite = a.createBiquadFilter();               // paper "bite"
-    bite.type = "peaking"; bite.frequency.value = 3000;
-    bite.gain.value = 6; bite.Q.value = 0.9;
+    const body = a.createBiquadFilter();              // paper body + tap thump
+    body.type = "lowpass"; body.frequency.value = 850;
+    const bodyG = a.createGain(); bodyG.gain.value = 0.3;
 
-    const lp = a.createBiquadFilter();                 // stroke trails off
-    lp.type = "lowpass"; lp.Q.value = 0.7;
-    lp.frequency.setValueAtTime(7200, t);
-    lp.frequency.exponentialRampToValueAtTime(3800, t + dur);
+    const out = a.createGain();
+    out.gain.value = PENCIL_VOL * (0.85 + Math.random() * 0.3);
 
-    const g = a.createGain();
-    g.gain.setValueAtTime(0.0001, t);
-    g.gain.exponentialRampToValueAtTime(0.30, t + 0.006);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    src.connect(hp); hp.connect(peak); peak.connect(lp); lp.connect(out);
+    src.connect(body); body.connect(bodyG); bodyG.connect(out);
+    out.connect(a.destination);
+    src.start(t);
+    src.stop(t + len + 0.02);
+  }
 
-    src.connect(hp); hp.connect(bite); bite.connect(lp); lp.connect(g); g.connect(a.destination);
-    src.start(t); src.stop(t + dur + 0.03);
+  // One cross-off = two strokes, like drawing an X.
+  function pencil() {
+    const a = audio(); if (!a || muted) return;
+    const t = a.currentTime + 0.004;
+    pencilStroke(a, t, 0.115 + Math.random() * 0.04, false);
+    pencilStroke(a, t + 0.14, 0.095 + Math.random() * 0.04, true);
   }
 
   const C4 = 261.63, D4 = 293.66, E4 = 329.63, G4 = 392, A4 = 440;
@@ -281,32 +254,43 @@
     freshT = setTimeout(() => { freshN = null; }, 700);
   }
 
+  const capLines = n => Math.min(5, n);
+
   function handleEvents(prev) {
     if (!state.event || !prev) return;
     const ev = state.event;
     if (ev.seq === prev.event.seq) return;
 
-    const myDelta = state.lines[myPlayer] - prev.lines[myPlayer];
-    const oppDelta = state.lines[1 - myPlayer] - prev.lines[1 - myPlayer];
-    const drew = state.finished && state.winner == null && !prev.finished;
-
-    // The pencil always plays for the opponent's call, even when it completes a line.
+    // The pencil always plays for the opponent's call.
     // (Your own taps play it instantly in the cell onclick.)
     const theirCall = ev.n != null && ev.by !== myPlayer;
     if (theirCall) sfx.scratch();
+
+    // The call that ends the round: let the result speak. No line chimes or
+    // "completed a line" toasts here, they used to clash with the win / lose /
+    // draw jingle, and in a draw only your own line was ever announced.
+    if (state.finished && !prev.finished) {
+      if (state.winner === myPlayer) toast("Bingo, you win!");
+      else if (state.winner === 1 - myPlayer) toast(`${state.names[state.winner]} wins`);
+      else toast("It's a draw: both sheets reached five lines");
+      return;
+    }
+
+    const myDelta = state.lines[myPlayer] - prev.lines[myPlayer];
+    const oppDelta = state.lines[1 - myPlayer] - prev.lines[1 - myPlayer];
     const lag = theirCall ? 0.3 : 0.12;   // let the pencil be heard before the chime
 
     if (myDelta > 0) {
-      if (!drew) toast(`You completed a line — ${state.lines[myPlayer]}/5`);
+      toast(oppDelta > 0
+        ? "Both sheets gained a line"
+        : `You completed a line — ${capLines(state.lines[myPlayer])}/5`);
       sfx.line(myDelta, lag);
+      if (oppDelta > 0) sfx.oppLine(lag + 0.55);
       buzz([40, 30, 60]);
     } else if (oppDelta > 0) {
-      if (!drew) toast(`${state.names[1 - myPlayer]} completed a line — ${state.lines[1 - myPlayer]}/5`);
+      toast(`${state.names[1 - myPlayer]} completed a line — ${capLines(state.lines[1 - myPlayer])}/5`);
       sfx.oppLine(lag);
     }
-
-    if (drew) toast("It's a draw — both sheets reached five lines");
-
   }
 
   /* ============================== chat =============================== */
@@ -443,7 +427,16 @@
   function connect() {
     ws = new WebSocket(socketURL());
 
+    // Free hosting sleeps when idle; the first connection can hang for a while.
+    clearTimeout(wakeTimer);
+    wakeTimer = setTimeout(() => {
+      if (ws && ws.readyState === WebSocket.CONNECTING) {
+        toast("Waking the server up — this can take up to a minute…");
+      }
+    }, 3500);
+
     ws.onopen = () => {
+      clearTimeout(wakeTimer);
       lastMsgAt = Date.now();
       reconnectDelay = 1000;
       offlineShown = false;
@@ -538,10 +531,9 @@
         trackFresh(prev);
         render();
 
-        const serverChat = state.chat || [];
-        if (serverChat.length !== renderedChatCount) {
-          renderFullChat(serverChat);
-        }
+        // The server only ships the chat history on join / rejoin. Live
+        // messages arrive as their own "chat" frames.
+        if (Array.isArray(m.chat)) renderFullChat(m.chat);
 
         handleEvents(prev);
       }
@@ -646,8 +638,8 @@
 
     $("n1").textContent = state.names[myPlayer];
     $("n2").textContent = state.names[1 - myPlayer];
-    setNum($("l1"), state.lines[myPlayer]);
-    setNum($("l2"), state.lines[1 - myPlayer]);
+    setNum($("l1"), capLines(state.lines[myPlayer]));
+    setNum($("l2"), capLines(state.lines[1 - myPlayer]));
     setNum($("w1"), state.wins ? state.wins[myPlayer] : 0);
     setNum($("w2"), state.wins ? state.wins[1 - myPlayer] : 0);
 
@@ -655,7 +647,7 @@
     updateBingoTracker($("bingo2"), state.words[1 - myPlayer]);
 
     $("obName").textContent = state.names[1 - myPlayer];
-    setNum($("obLines"), state.lines[1 - myPlayer]);
+    setNum($("obLines"), capLines(state.lines[1 - myPlayer]));
     updateBingoTracker($("obTrack"), state.words[1 - myPlayer]);
 
     const myBoard = state.boards[myPlayer];
@@ -694,6 +686,15 @@
     $("sheet1").classList.toggle("winner", finished && hasWinner && state.winner === myPlayer);
     $("sheet2").classList.toggle("winner", finished && hasWinner && state.winner !== myPlayer);
     $("cover2").classList.toggle("lifted", finished);
+
+    // A draw gets its own neutral stamp on both sheets.
+    const isDraw = finished && !hasWinner;
+    $("sheet1").classList.toggle("draw", isDraw);
+    $("sheet2").classList.toggle("draw", isDraw);
+    document.querySelectorAll(".stamp-win text").forEach((t, i) => {
+      const want = isDraw ? (i % 2 === 0 ? "DRAW" : "ROUND TIED") : (i % 2 === 0 ? "BINGO" : "WINNER");
+      if (t.textContent !== want) t.textContent = want;
+    });
 
     $("game").classList.toggle("finished", finished);
     $("oppBar").hidden = false;

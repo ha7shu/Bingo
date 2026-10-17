@@ -965,8 +965,14 @@ body.turn-them .sheet.theirs .sheet-owner {
   transform: rotate(-8deg);
 }
 
-.sheet.winner .stamp-win {
+.sheet.winner .stamp-win,
+.sheet.draw .stamp-win {
   opacity: 1
+}
+
+.sheet.draw .stamp-win svg {
+  color: var(--ink-2);
+  animation: stampIn .55s cubic-bezier(.2, 1.4, .4, 1) both;
 }
 
 .sheet.winner .stamp-win svg {
@@ -1938,11 +1944,11 @@ body.game-active .chat-toggle {
   background: #c4342a1a;
   border: 1px solid #c4342a66;
   color: var(--pen-red);
-  animation: bannerPulse 1.8s ease-in-out infinite;
 }
 
 .turn-banner[data-state="mine"] .tbn-dot {
   background: var(--pen-red);
+  animation: pulseDot 1.6s ease-in-out infinite;
 }
 
 .turn-banner[data-state="ended"] {

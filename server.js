@@ -148,7 +148,13 @@ app.use((req, res, next) =>
 
 app.get("/healthz", (_req, res) => res.set("Cache-Control", "no-store").json({ ok: true }));
 
-app.use(express.static(PUBLIC_DIR, { dotfiles: "ignore", index: "index.html", fallthrough: true }));
+app.use(express.static(PUBLIC_DIR, {
+  dotfiles: "ignore",
+  index: "index.html",
+  fallthrough: true,
+  setHeaders: (res, file) =>
+    res.setHeader("Cache-Control", file.endsWith(".html") ? "no-cache" : "public, max-age=300")
+}));
 app.use((_req, res) => res.status(404).type("text/plain").send("Not found"));
 
 const server = http.createServer(app);
@@ -314,7 +320,7 @@ function recompute(room) {
   return before;
 }
 
-function publicState(room, viewer) {
+function publicState(room, viewer, full) {
   return {
     type: "state",
     room: room.code,
@@ -327,7 +333,7 @@ function publicState(room, viewer) {
     lines: room.lines,
     words: room.words,
     wins: room.wins,
-    chat: room.chat,
+    ...(full ? { chat: room.chat } : {}),
     finished: room.finished,
     winner: room.winner,
     playersConnected: room.connected.map(Boolean)
@@ -335,7 +341,10 @@ function publicState(room, viewer) {
 }
 
 const send = (ws, p) => { if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(p)); };
-const broadcast = room => room.connected.forEach((ws, i) => send(ws, publicState(room, i)));
+// `full` also ships the chat history; only needed on join / rejoin. Every
+// normal call broadcast stays small (chat used to add up to ~10 KB per move).
+const broadcast = (room, full = false) =>
+  room.connected.forEach((ws, i) => send(ws, publicState(room, i, full)));
 const error = (ws, message) => send(ws, { type: "error", message });
 
 /* --------------------------- ws connection --------------------------- */
@@ -382,7 +391,7 @@ wss.on("connection", (ws, req) => {
       room.tokens[0] = hashToken(token);
       room.names[0] = name;
       send(ws, { type: "joined", player, code: room.code, token });
-      broadcast(room);
+      broadcast(room, true);
       saveState();
       return;
     }
@@ -407,7 +416,7 @@ wss.on("connection", (ws, req) => {
       room.names[slot] = name;
       room.emptiedAt = null;
       send(ws, { type: "joined", player, code: room.code, token });
-      broadcast(room);
+      broadcast(room, true);
       saveState();
       return;
     }
@@ -433,7 +442,7 @@ wss.on("connection", (ws, req) => {
       if (name) room.names[slot] = name;
 
       send(ws, { type: "joined", player, code: room.code, token, resumed: true });
-      broadcast(room);
+      broadcast(room, true);
       saveState();
       return;
     }
