@@ -39,7 +39,7 @@
           <span class="rt-label">room</span>
           <span class="rt-code" id="roomCode">------</span>
         </button>
-        <button id="mute" class="icon-btn" aria-label="Toggle sound">🔊</button>
+        <button id="mute" class="icon-btn" aria-label="Toggle sound" aria-pressed="false">🔊</button>
         <button id="leave" class="leave-btn" hidden type="button">Leave</button>
       </div>
     </header>
@@ -77,18 +77,20 @@
             <input id="name" maxlength="20" autocomplete="nickname" placeholder="Type your name">
           </div>
 
-          <div class="pc-tabs" id="tabs" data-active="create" role="tablist">
+          <div class="pc-tabs" id="tabs" data-active="create" role="tablist" aria-label="Game mode">
             <span class="tab-ink" aria-hidden="true"></span>
-            <button type="button" class="tab active" data-tab="create" role="tab">Create a game</button>
-            <button type="button" class="tab" data-tab="join" role="tab">Join a game</button>
+            <button type="button" class="tab active" id="tab-create" data-tab="create" role="tab" aria-selected="true"
+              aria-controls="pane-create" tabindex="0">Create a game</button>
+            <button type="button" class="tab" id="tab-join" data-tab="join" role="tab" aria-selected="false"
+              aria-controls="pane-join" tabindex="-1">Join a game</button>
           </div>
 
-          <div class="pc-pane active" id="pane-create" role="tabpanel">
+          <div class="pc-pane active" id="pane-create" role="tabpanel" aria-labelledby="tab-create">
             <button id="create" class="btn primary big" type="button">Create a new sheet</button>
             <p class="pc-note">You'll get a 6-character code and an invite link.</p>
           </div>
 
-          <div class="pc-pane" id="pane-join" role="tabpanel">
+          <div class="pc-pane" id="pane-join" role="tabpanel" aria-labelledby="tab-join">
             <label for="code">Game code</label>
             <input id="code" class="code-input" maxlength="6" autocomplete="off" spellcheck="false" inputmode="text"
               placeholder="ABC123">
@@ -119,7 +121,7 @@
 
         <article class="sheet mine" id="sheet1">
           <header class="sheet-head">
-            <span class="sheet-owner" id="n1">Player 1</span>
+            <h2 class="sheet-owner" id="n1">Player 1</h2>
             <span class="sheet-role">your sheet</span>
           </header>
 
@@ -179,7 +181,7 @@
 
         <article class="sheet theirs" id="sheet2">
           <header class="sheet-head">
-            <span class="sheet-owner" id="n2">Player 2</span>
+            <h2 class="sheet-owner" id="n2">Player 2</h2>
             <span class="sheet-role">their sheet</span>
           </header>
 
@@ -188,7 +190,7 @@
           </div>
 
           <div class="board-wrap">
-            <div class="board" id="board2" role="grid" aria-label="Opponent board"></div>
+            <div class="board" id="board2" role="grid" aria-label="Opponent board" aria-hidden="true"></div>
             <div class="strikes" id="strikes2" aria-hidden="true"></div>
             <div class="stamp-win" aria-hidden="true">
               <svg viewBox="0 0 200 200">
@@ -259,7 +261,7 @@
       </form>
     </aside>
 
-    <div class="toast" id="toast" role="alert"></div>
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
     <div class="live" id="live" role="status" aria-live="polite"></div>
   </div>
 

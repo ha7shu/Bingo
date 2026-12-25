@@ -761,6 +761,7 @@ body.game-active .tb-tagline {
 }
 
 .sheet-owner {
+  margin: 0;
   transition: color .35s ease
 }
 
@@ -833,6 +834,10 @@ body.turn-them .sheet.theirs .sheet-owner {
   grid-template-columns: repeat(5, 1fr);
   grid-template-rows: repeat(5, 1fr);
   gap: var(--board-gap);
+}
+
+.board-row {
+  display: contents;
 }
 
 .cell {

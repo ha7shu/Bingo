@@ -27,6 +27,7 @@
   let prevLineKeys = [new Set(), new Set()];
   let freshN = null, freshT = null;
   let lastTurnAnnounced = null;
+  let lastStatusAnnounced = null;
   let pendingN = null;
 
   // Number-roll intro: fire once per fresh board.
@@ -199,7 +200,19 @@
   };
 
   const buzz = p => { try { if (!muted && navigator.vibrate) navigator.vibrate(p); } catch { } };
-  const syncMute = () => { $("mute").textContent = muted ? "🔇" : "🔊"; };
+  const syncMute = () => {
+    const b = $("mute");
+    b.textContent = muted ? "🔇" : "🔊";
+    b.setAttribute("aria-pressed", muted ? "true" : "false");
+  };
+  const mobileMq = window.matchMedia("(max-width: 720px)");
+  function syncOppBarAria() {
+    const bar = $("oppBar");
+    if (!bar || !state) return;
+    const visible = mobileMq.matches && !bar.hidden && !state.finished;
+    bar.setAttribute("aria-hidden", visible ? "false" : "true");
+  }
+  if (mobileMq.addEventListener) mobileMq.addEventListener("change", syncOppBarAria);
   const syncChatMute = () => {
     const b = $("chatMute");
     if (!b) return;
@@ -869,6 +882,8 @@
 
     $("game").classList.toggle("finished", finished);
     $("oppBar").hidden = open;
+    syncOppBarAria();
+    $("board2").setAttribute("aria-hidden", finished ? "false" : "true");
     document.body.classList.toggle("round-over", finished);
 
     const rematch = Array.isArray(state.rematch) ? state.rematch : [false, false];
@@ -886,11 +901,23 @@
     pa.classList.toggle("accept", themReady && !iReady);
     pa.textContent = iReady ? "Waiting for rematch…" : themReady ? "Accept rematch" : "Play again";
 
-    if (myTurn && lastTurnAnnounced !== "me") { announce("Your turn"); lastTurnAnnounced = "me"; }
+    const announcements = [];
+    const statusKey = oppLeft ? "left" : open ? "open" : waiting ? "disconnected" : "connected";
+    if (statusKey !== lastStatusAnnounced) {
+      const prevStatus = lastStatusAnnounced;
+      lastStatusAnnounced = statusKey;
+      if (statusKey === "left") announcements.push(`${state.names[1 - myPlayer]} left the game`);
+      else if (statusKey === "open") announcements.push("Waiting for your friend to join");
+      else if (statusKey === "disconnected") announcements.push("Opponent disconnected — waiting to reconnect");
+      else if (prevStatus === "disconnected") announcements.push(`${state.names[1 - myPlayer]} reconnected`);
+    }
+
+    if (myTurn && lastTurnAnnounced !== "me") { announcements.push("Your turn"); lastTurnAnnounced = "me"; }
     else if (!myTurn && !waiting && !finished && !oppLeft && lastTurnAnnounced !== "them") {
-      announce(`${state.names[state.turn]}'s turn`);
+      announcements.push(`${state.names[state.turn]}'s turn`);
       lastTurnAnnounced = "them";
     }
+    if (announcements.length) announce(announcements.join(". "));
     updateTitle();
 
     scheduleBoardFit();
@@ -954,28 +981,37 @@
     const myActiveTurn = isOwn && !waiting && !oppLeft && myPlayer === state.turn && !state.finished;
     const canTap = myActiveTurn && pendingN == null && !isRolling;
 
-    if (el.children.length !== 25) {
+    let cells = el.querySelectorAll(".cell");
+    if (cells.length !== 25) {
       el.innerHTML = "";
-      for (let i = 0; i < 25; i++) {
-        const c = document.createElement("button");
-        c.type = "button";
-        c.className = "cell";
-        c.setAttribute("role", "gridcell");
-        c.tabIndex = i === 0 ? 0 : -1;
-        const num = document.createElement("span");
-        num.className = "num";
-        c.appendChild(num);
-        c.addEventListener("focus", () => {
-          [...el.children].forEach(x => x.tabIndex = -1);
-          c.tabIndex = 0;
-        });
-        el.appendChild(c);
+      for (let r = 0; r < 5; r++) {
+        const row = document.createElement("div");
+        row.className = "board-row";
+        row.setAttribute("role", "row");
+        for (let cIdx = 0; cIdx < 5; cIdx++) {
+          const i = r * 5 + cIdx;
+          const c = document.createElement("button");
+          c.type = "button";
+          c.className = "cell";
+          c.setAttribute("role", "gridcell");
+          c.tabIndex = i === 0 ? 0 : -1;
+          const num = document.createElement("span");
+          num.className = "num";
+          c.appendChild(num);
+          c.addEventListener("focus", () => {
+            el.querySelectorAll(".cell").forEach(x => x.tabIndex = -1);
+            c.tabIndex = 0;
+          });
+          row.appendChild(c);
+        }
+        el.appendChild(row);
       }
       el.addEventListener("keydown", e => handleArrowKeys(e, el));
+      cells = el.querySelectorAll(".cell");
     }
 
     board.forEach((n, i) => {
-      const b = el.children[i];
+      const b = cells[i];
       const num = b.firstChild;
       const isCut = cutSet.has(n);
 
@@ -1047,7 +1083,7 @@
   }
 
   function handleArrowKeys(e, el) {
-    const cells = [...el.children];
+    const cells = [...el.querySelectorAll(".cell")];
     const idx = cells.indexOf(document.activeElement);
     if (idx < 0) return;
     const r = Math.floor(idx / 5), c = idx % 5;
@@ -1295,9 +1331,12 @@
   /* ============================== tabs / url ========================= */
   function switchTab(tab) {
     $("tabs").dataset.active = tab;
-    document.querySelectorAll(".tab").forEach(b =>
-      b.classList.toggle("active", b.dataset.tab === tab)
-    );
+    document.querySelectorAll(".tab").forEach(b => {
+      const active = b.dataset.tab === tab;
+      b.classList.toggle("active", active);
+      b.setAttribute("aria-selected", active ? "true" : "false");
+      b.tabIndex = active ? 0 : -1;
+    });
     $("pane-create").classList.toggle("active", tab === "create");
     $("pane-join").classList.toggle("active", tab === "join");
     if (tab !== "join") clearJoinError();
@@ -1331,6 +1370,22 @@
     switchTab(btn.dataset.tab);
     sfx.chatOut();
     if (btn.dataset.tab === "join") setTimeout(() => $("code").focus(), 60);
+  });
+
+  $("tabs").addEventListener("keydown", e => {
+    const tabs = [...document.querySelectorAll(".tab")];
+    const idx = tabs.indexOf(document.activeElement);
+    if (idx < 0) return;
+    let next = -1;
+    if (e.key === "ArrowRight") next = (idx + 1) % tabs.length;
+    else if (e.key === "ArrowLeft") next = (idx - 1 + tabs.length) % tabs.length;
+    else if (e.key === "Home") next = 0;
+    else if (e.key === "End") next = tabs.length - 1;
+    if (next < 0) return;
+    e.preventDefault();
+    switchTab(tabs[next].dataset.tab);
+    tabs[next].focus();
+    sfx.chatOut();
   });
 
   $("create").onclick = () => {
