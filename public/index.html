@@ -93,6 +93,10 @@
             <input id="code" class="code-input" maxlength="6" autocomplete="off" spellcheck="false" inputmode="text"
               placeholder="ABC123">
             <button id="join" class="btn big" type="button">Join</button>
+            <div class="join-error" id="joinError" hidden role="status">
+              <span id="joinErrorText"></span>
+              <button id="joinCreateLink" class="text-link" type="button">Create a new game instead</button>
+            </div>
             <p class="pc-note">Ask your friend for the code on their sheet.</p>
           </div>
 
@@ -156,12 +160,13 @@
 
         <aside class="pc-invite" id="inviteCard" aria-label="Invite your friend">
           <div class="inv-label">Invite a friend</div>
-          <div class="inv-code" id="inviteCode">------</div>
+          <button type="button" class="inv-code" id="inviteCode" title="Click to copy code" aria-label="Copy invite code">------</button>
           <div class="inv-link" id="inviteLink"></div>
           <div class="inv-actions">
             <button id="copyInviteLobby" class="btn primary" type="button">Copy invite link</button>
             <button id="nativeShare" class="btn" type="button">Share</button>
           </div>
+          <div class="inv-wait"><span class="tbn-dot" aria-hidden="true"></span>Waiting for your friend to join…</div>
         </aside>
 
         <aside class="call-feed" id="callFeed" aria-label="Last numbers called">
@@ -227,10 +232,14 @@
     <aside id="chatPanel" class="chat-panel" hidden aria-label="Room chat">
       <header class="chat-head">
         <span class="chat-title">Room chat</span>
-        <button class="chat-close" id="chatClose" type="button" aria-label="Close chat">×</button>
+        <div class="chat-head-actions">
+          <button class="chat-mute" id="chatMute" type="button" aria-label="Toggle chat sounds" aria-pressed="false" title="Toggle chat sounds">🔔</button>
+          <button class="chat-close" id="chatClose" type="button" aria-label="Close chat">×</button>
+        </div>
       </header>
 
       <div class="chat-log" id="chatLog" role="log" aria-live="polite"></div>
+      <div class="chat-typing" id="chatTyping" hidden aria-live="polite"></div>
 
       <div class="chat-quick" id="chatQuick">
         <button type="button" data-text="😂">😂</button>

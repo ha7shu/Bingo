@@ -20,6 +20,7 @@
   let aliveTimer = null;
 
   let muted = false;
+  let chatMuted = false;
   let ac = null;
 
   let firstState = true;
@@ -40,6 +41,11 @@
   let chatInitialized = false;
   let lastChatTs = 0;
   let chatCooldownUntil = 0;
+  let chatCooldownTimer = null;
+  let typingActive = false;
+  let lastTypingSent = 0;
+  let oppTypingTimer = null;
+  let joining = false;
   const EMOJI_ONLY_RE = /^(?:(?:\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})*(?:\u200D\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})*)*)|[0-9#*]\uFE0F?\u20E3){1,3}$/u;
 
   const $ = id => document.getElementById(id);
@@ -62,10 +68,12 @@
 
   const NAME_KEY = "bingo-name";
   const MUTE_KEY = "bingo-muted";
+  const CHAT_MUTE_KEY = "bingo-chat-muted";
   const SESSION_KEY = "bingo-session";
 
   const CHAT_COOLDOWN = 650;
   const CHAT_SCROLL_SLACK = 60;
+  const TYPING_THROTTLE = 1500;
 
   /* ============================ persistence ========================== */
   const loadSession = () => {
@@ -81,6 +89,7 @@
 
   /* ============================== audio ============================== */
   try { muted = localStorage.getItem(MUTE_KEY) === "1"; } catch { }
+  try { chatMuted = localStorage.getItem(CHAT_MUTE_KEY) === "1"; } catch { }
 
   const audio = () => {
     if (!ac) {
@@ -191,6 +200,12 @@
 
   const buzz = p => { try { if (!muted && navigator.vibrate) navigator.vibrate(p); } catch { } };
   const syncMute = () => { $("mute").textContent = muted ? "🔇" : "🔊"; };
+  const syncChatMute = () => {
+    const b = $("chatMute");
+    if (!b) return;
+    b.textContent = chatMuted ? "🔕" : "🔔";
+    b.setAttribute("aria-pressed", chatMuted ? "true" : "false");
+  };
 
   /* =========================== line geometry ========================= */
   const LINE_SEQ = [0, 1, 2, 3, 4];
@@ -273,19 +288,61 @@
   }
 
   /* ============================== chat =============================== */
+  const finePointer = () => window.matchMedia("(pointer: fine)").matches;
+
+  function setTypingSent(active) {
+    const now = Date.now();
+    if (active) {
+      if (state && (!state.playersConnected[0] || !state.playersConnected[1])) return;
+      if (typingActive && now - lastTypingSent < TYPING_THROTTLE) return;
+      typingActive = true;
+      lastTypingSent = now;
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        try { ws.send(JSON.stringify({ type: "typing", active: true })); } catch { }
+      }
+    } else if (typingActive) {
+      typingActive = false;
+      lastTypingSent = 0;
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        try { ws.send(JSON.stringify({ type: "typing", active: false })); } catch { }
+      }
+    }
+  }
+
+  function showOppTyping(active) {
+    const el = $("chatTyping");
+    clearTimeout(oppTypingTimer);
+    if (!el) return;
+    if (!active) {
+      el.hidden = true;
+      el.textContent = "";
+      return;
+    }
+    el.textContent = `${state?.names[1 - myPlayer] || "Them"} is typing…`;
+    el.hidden = false;
+    oppTypingTimer = setTimeout(() => {
+      el.hidden = true;
+      el.textContent = "";
+    }, 3000);
+  }
+
   function setChatOpen(open) {
     chatOpen = open;
     const panel = $("chatPanel");
     const toggle = $("chatToggle");
     if (!panel || !toggle) return;
+    const hadFocus = panel.contains(document.activeElement);
     panel.hidden = !open;
     panel.classList.toggle("open", open);
     toggle.setAttribute("aria-expanded", open ? "true" : "false");
     if (open) {
       unread = 0;
       renderBadge();
-      setTimeout(() => $("chatInput")?.focus(), 80);
+      if (finePointer()) setTimeout(() => $("chatInput")?.focus(), 80);
       scrollChatToBottom();
+    } else {
+      setTypingSent(false);
+      if (hadFocus) toggle.focus();
     }
   }
 
@@ -305,7 +362,16 @@
     if (log) log.scrollTop = log.scrollHeight;
   }
 
-  function appendChatMessage(from, text, animate) {
+  function formatTime(ts) {
+    const d = new Date(Number(ts));
+    if (!ts || Number.isNaN(d.getTime())) return null;
+    return {
+      short: d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+      full: d.toLocaleString()
+    };
+  }
+
+  function appendChatMessage(from, text, animate, ts = 0) {
     const log = $("chatLog");
     if (!log) return;
 
@@ -329,6 +395,19 @@
       wrap.appendChild(sender);
     }
     wrap.appendChild(bubble);
+
+    const t = formatTime(ts);
+    if (t) {
+      const time = document.createElement("time");
+      time.className = "chat-time";
+      time.textContent = t.short;
+      time.title = t.full;
+      wrap.appendChild(time);
+      wrap.addEventListener("click", () => {
+        if (window.getSelection?.().toString()) return;
+        wrap.classList.toggle("show-time");
+      });
+    }
     log.appendChild(wrap);
 
     while (log.children.length > 200) log.removeChild(log.firstChild);
@@ -341,7 +420,7 @@
     if (!log) return;
     const list = Array.isArray(chat) ? chat : [];
     log.innerHTML = "";
-    list.forEach(m => appendChatMessage(m.from, m.text, false));
+    list.forEach(m => appendChatMessage(m.from, m.text, false, m.ts));
     scrollChatToBottom();
 
     const maxTs = list.reduce((mx, m) => Math.max(mx, Number(m.ts) || 0), 0);
@@ -356,6 +435,18 @@
     lastChatTs = Math.max(lastChatTs, maxTs);
   }
 
+  function setChatCooling() {
+    const quick = $("chatQuick");
+    const sendBtn = document.querySelector(".chat-send");
+    quick?.classList.add("cooling");
+    sendBtn?.classList.add("cooling");
+    clearTimeout(chatCooldownTimer);
+    chatCooldownTimer = setTimeout(() => {
+      quick?.classList.remove("cooling");
+      sendBtn?.classList.remove("cooling");
+    }, CHAT_COOLDOWN);
+  }
+
   function sendChat(text) {
     const v = String(text || "").trim();
     if (!v) return;
@@ -365,19 +456,32 @@
       return;
     }
     chatCooldownUntil = Date.now() + CHAT_COOLDOWN;
+    setChatCooling();
+    setTypingSent(false);
     send({ type: "chat", text: Array.from(v).slice(0, 80).join("") });
-    sfx.chatOut();
+    if (!chatMuted) sfx.chatOut();
   }
 
   function wireChat() {
     const toggle = $("chatToggle");
     const close = $("chatClose");
+    const chatMute = $("chatMute");
     const form = $("chatForm");
     const input = $("chatInput");
     const quick = $("chatQuick");
 
     toggle?.addEventListener("click", () => setChatOpen(!chatOpen));
     close?.addEventListener("click", () => setChatOpen(false));
+    chatMute?.addEventListener("click", () => {
+      chatMuted = !chatMuted;
+      try { localStorage.setItem(CHAT_MUTE_KEY, chatMuted ? "1" : "0"); } catch { }
+      syncChatMute();
+    });
+
+    input?.addEventListener("input", () => {
+      setTypingSent(input.value.trim().length > 0);
+    });
+    input?.addEventListener("blur", () => setTypingSent(false));
 
     form?.addEventListener("submit", e => {
       e.preventDefault();
@@ -461,6 +565,7 @@
       clearTimeout(wakeTimer);
       clearTimeout(callTimer);
       clearTimeout(aliveTimer);
+      joining = false;
       if (e && e.code === 4000) return handleReplaced();
       if (pendingN != null) { pendingN = null; if (state) render(); }
       if (leaving) return;
@@ -493,6 +598,12 @@
           freshN = null;
           if (state) render();
         }
+        if (joining) {
+          joining = false;
+          showJoinError(m.message);
+          toast(m.message);
+          return;
+        }
         if (rejoining) {
           rejoining = false;
           if (m.message === "Session expired.") {
@@ -509,19 +620,27 @@
         return;
       }
 
+      if (m.type === "typing") {
+        if (m.from !== myPlayer) showOppTyping(!!m.active);
+        return;
+      }
+
       if (m.type === "chat") {
-        appendChatMessage(m.from, m.text, true);
+        if (m.from !== myPlayer) showOppTyping(false);
+        appendChatMessage(m.from, m.text, true, m.ts);
         chatInitialized = true;
         lastChatTs = Math.max(lastChatTs, Number(m.ts) || 0);
         if (m.from !== myPlayer) {
           if (!chatOpen) { unread++; renderBadge(); }
-          sfx.chatIn();
+          if (!chatMuted) sfx.chatIn();
         }
         return;
       }
 
       if (m.type === "joined") {
         rejoining = false;
+        joining = false;
+        clearJoinError();
         myPlayer = m.player;
         roomCode = m.code;
         $("resumeChip").hidden = true;
@@ -673,6 +792,7 @@
     $("game").classList.toggle("waiting", open);
     if (open) showInvite();
     else $("inviteCard").classList.remove("show");
+    if (waiting || oppLeft) showOppTyping(false);
 
     const scoreboard = $("scoreboard");
     if (!waiting && state.wins) {
@@ -1127,6 +1247,51 @@
     }
   }
 
+  /* ============================== invite helpers ===================== */
+  function showJoinError(message) {
+    const box = $("joinError");
+    const txt = $("joinErrorText");
+    if (!box || !txt) return;
+    txt.textContent = message;
+    box.hidden = false;
+    $("code")?.select();
+  }
+  function clearJoinError() {
+    const box = $("joinError");
+    if (box) box.hidden = true;
+  }
+
+  async function copyText(text) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      try {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.setAttribute("readonly", "");
+        ta.style.cssText = "position:fixed;opacity:0;pointer-events:none;";
+        document.body.appendChild(ta);
+        ta.select();
+        const ok = document.execCommand("copy");
+        ta.remove();
+        return ok;
+      } catch { return false; }
+    }
+  }
+
+  function flashCopyBtn(btn, label) {
+    if (!btn) return;
+    if (!btn.dataset.origLabel) btn.dataset.origLabel = btn.textContent;
+    btn.textContent = label;
+    btn.classList.add("copied");
+    clearTimeout(btn._copyT);
+    btn._copyT = setTimeout(() => {
+      btn.textContent = btn.dataset.origLabel;
+      btn.classList.remove("copied");
+    }, 1600);
+  }
+
   /* ============================== tabs / url ========================= */
   function switchTab(tab) {
     $("tabs").dataset.active = tab;
@@ -1135,6 +1300,7 @@
     );
     $("pane-create").classList.toggle("active", tab === "create");
     $("pane-join").classList.toggle("active", tab === "join");
+    if (tab !== "join") clearJoinError();
   }
 
   function initFromUrl() {
@@ -1169,6 +1335,8 @@
 
   $("create").onclick = () => {
     const name = $("name").value.trim();
+    joining = false;
+    clearJoinError();
     if (!name) return toast("Enter your name first.");
     send({ type: "create", name });
   };
@@ -1176,35 +1344,59 @@
   $("join").onclick = () => {
     const name = $("name").value.trim();
     const code = $("code").value.trim().toUpperCase();
+    clearJoinError();
     if (!name) return toast("Enter your name first.");
-    if (code.length !== 6) return toast("Enter the 6-character game code.");
-    send({ type: "join", code, name });
+    if (code.length !== 6) {
+      showJoinError("Enter the 6-character game code.");
+      return toast("Enter the 6-character game code.");
+    }
+    joining = true;
+    if (!send({ type: "join", code, name })) joining = false;
+  };
+
+  $("joinCreateLink")?.addEventListener("click", () => {
+    clearJoinError();
+    switchTab("create");
+    $("create").focus();
+  });
+
+  $("inviteCode").onclick = async () => {
+    if (!roomCode) return;
+    const ok = await copyText(roomCode);
+    if (ok) {
+      flashCopyBtn($("inviteCode"), roomCode);
+      toast("Code copied!");
+    } else toast(roomCode);
   };
 
   $("copyInviteLobby").onclick = async () => {
-    try { await navigator.clipboard.writeText(`Join my BINGO game: ${inviteUrl()}`); toast("Invite link copied!"); }
-    catch { toast(inviteUrl()); }
+    const ok = await copyText(`Join my BINGO game: ${inviteUrl()}`);
+    if (ok) {
+      flashCopyBtn($("copyInviteLobby"), "Copied!");
+      toast("Invite link copied!");
+    } else toast(inviteUrl());
   };
 
+  $("nativeShare").hidden = typeof navigator.share !== "function";
   $("nativeShare").onclick = async () => {
-    if (navigator.share) {
-      try {
-        await navigator.share({
-          title: "Join my BINGO game",
-          text: `Join my BINGO game — room ${roomCode}`,
-          url: inviteUrl()
-        });
-      } catch { }
-    } else {
-      try { await navigator.clipboard.writeText(inviteUrl()); toast("Invite copied!"); }
-      catch { toast(inviteUrl()); }
-    }
+    try {
+      await navigator.share({
+        title: "Join my BINGO game",
+        text: `Join my BINGO game — room ${roomCode}`,
+        url: inviteUrl()
+      });
+    } catch { }
   };
 
   $("roomTag").onclick = async () => {
     if (!roomCode) return;
-    try { await navigator.clipboard.writeText(`Join my BINGO game: ${inviteUrl()}`); toast("Invite copied!"); }
-    catch { toast(inviteUrl()); }
+    const ok = await copyText(`Join my BINGO game: ${inviteUrl()}`);
+    if (ok) {
+      $("roomTag").classList.add("copied");
+      clearTimeout($("roomTag")._copyT);
+      $("roomTag")._copyT = setTimeout(() => $("roomTag").classList.remove("copied"), 1200);
+      toast("Invite copied!");
+    } else toast(inviteUrl());
   };
 
   $("cover2").addEventListener("click", () => rejectTap($("cover2").querySelector(".cover-inner")));
@@ -1239,6 +1431,7 @@
 
   $("code").addEventListener("input", e => {
     e.target.value = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 6);
+    clearJoinError();
   });
   $("name").addEventListener("keydown", e => {
     if (e.key !== "Enter") return;
@@ -1258,6 +1451,7 @@
   document.addEventListener("pointerdown", audio, { once: true });
 
   syncMute();
+  syncChatMute();
   initFromUrl();
   wireChat();
   connect();

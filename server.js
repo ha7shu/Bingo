@@ -27,6 +27,7 @@ const MSG_WINDOW = 5000;
 const CHAT_COOLDOWN = 600;
 const CHAT_MAX = 100;
 const CHAT_LEN = 80;
+const TYPING_COOLDOWN = 400;
 const NAME_LEN = 20;
 
 const MAX_CONN_PER_IP = 8;
@@ -291,6 +292,7 @@ function loadState() {
           .filter(m => m.text).slice(-CHAT_MAX)
         : [];
       r.lastChat = [0, 0];
+      r.lastTyping = [0, 0];
       r.event = r.event && Number.isInteger(r.event.seq)
         ? { seq: r.event.seq, n: r.event.n ?? null, by: r.event.by ?? null }
         : { seq: 0, n: null, by: null };
@@ -323,6 +325,7 @@ function makeRoom() {
     wins: [0, 0],
     chat: [],
     lastChat: [0, 0],
+    lastTyping: [0, 0],
     finished: false,
     winner: null,
     rematch: [false, false],
@@ -389,7 +392,7 @@ const broadcast = (room, full = false) =>
 const error = (ws, message) => send(ws, { type: "error", message });
 
 /* --------------------------- ws connection --------------------------- */
-const VALID_TYPES = new Set(["create", "join", "rejoin", "call", "restart", "chat", "leave", "ping"]);
+const VALID_TYPES = new Set(["create", "join", "rejoin", "call", "restart", "chat", "typing", "leave", "ping"]);
 
 wss.on("connection", (ws, req) => {
   const ip = clientIp(req);
@@ -442,10 +445,12 @@ wss.on("connection", (ws, req) => {
       if (room) return error(ws, "You are already in a room.");
       if (blocked("guess", ip, GUESS_LIMIT)) return error(ws, "Too many attempts. Try again later.");
       const code = String(msg.code || "").trim().toUpperCase().slice(0, 6);
+      if (!/^[A-Z0-9]{6}$/.test(code)) return error(ws, "Enter a valid 6-character game code.");
       const found = rooms.get(code);
       if (!found) { hit("guess", ip, GUESS_LIMIT); return error(ws, "Room not found. Check the code."); }
+      if (found.left[0] || found.left[1]) { hit("guess", ip, GUESS_LIMIT); return error(ws, "That game has already ended."); }
       const slot = found.tokens[0] === null ? 0 : found.tokens[1] === null ? 1 : -1;
-      if (slot === -1 || found.connected[slot]) { hit("guess", ip, GUESS_LIMIT); return error(ws, "Room not found. Check the code."); }
+      if (slot === -1 || found.connected[slot]) { hit("guess", ip, GUESS_LIMIT); return error(ws, "This room is already full."); }
       const name = clean(msg.name, NAME_LEN);
       if (!name) return error(ws, "Your name is required.");
 
@@ -511,6 +516,17 @@ wss.on("connection", (ws, req) => {
 
       room.connected.forEach(w => send(w, { type: "chat", from: player, text, ts: now }));
       saveState();
+      return;
+    }
+
+    /* -------- typing -------- */
+    if (msg.type === "typing") {
+      if (!(room.connected[0] && room.connected[1])) return;
+      const active = !!msg.active;
+      const now = Date.now();
+      if (active && now - room.lastTyping[player] < TYPING_COOLDOWN) return;
+      room.lastTyping[player] = now;
+      send(room.connected[1 - player], { type: "typing", from: player, active });
       return;
     }
 
