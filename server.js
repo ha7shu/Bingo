@@ -15,7 +15,7 @@ const STATE_FILE = process.env.STATE_FILE || path.join(__dirname, "rooms.json");
 const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || "")
   .split(",").map(s => s.trim().toLowerCase()).filter(Boolean);
 
-const PROXY_HOPS = Math.max(0, Number(process.env.PROXY_HOPS ?? 0));
+const PROXY_HOPS = Math.max(0, Number(process.env.PROXY_HOPS) || 0);
 
 const ROOM_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const ROOM_TTL = 30 * 60 * 1000;
@@ -266,7 +266,8 @@ function loadState() {
       const valid =
         /^[A-Z0-9]{6}$/.test(code) &&
         Array.isArray(r.boards) && r.boards.length === 2 && r.boards.every(isPerm) &&
-        Array.isArray(r.tokens) && r.tokens.length === 2;
+        Array.isArray(r.tokens) && r.tokens.length === 2 &&
+        r.tokens.every(t => t === null || typeof t === "string");
       if (!valid) continue;
       r.code = code;
       r.connected = [null, null];
@@ -352,10 +353,8 @@ const getBingoProgress = lc => ["B", "I", "N", "G", "O"].slice(0, Math.min(5, lc
 
 function recompute(room) {
   const cutSet = new Set(room.cut);
-  const before = room.lines.slice();
   room.lines = room.boards.map(b => calculateLines(b, cutSet));
   room.words = room.lines.map(getBingoProgress);
-  return before;
 }
 
 function publicState(room, viewer, full) {
@@ -388,7 +387,9 @@ const send = (ws, p) => {
 // `full` also ships the chat history; only needed on join / rejoin. Every
 // normal call broadcast stays small (chat used to add up to ~10 KB per move).
 const broadcast = (room, full = false) =>
-  room.connected.forEach((ws, i) => send(ws, publicState(room, i, full)));
+  room.connected.forEach((ws, i) => {
+    if (ws && ws.readyState === WebSocket.OPEN) send(ws, publicState(room, i, full));
+  });
 const error = (ws, message) => send(ws, { type: "error", message });
 
 /* --------------------------- ws connection --------------------------- */
@@ -595,6 +596,7 @@ wss.on("connection", (ws, req) => {
       if (room.left[0] || room.left[1]) return error(ws, "Your friend left the game.");
       if (!(room.connected[0] && room.connected[1])) return error(ws, "Wait for your friend to join.");
       room.rematch[player] = true;
+      room.lastActiveAt = Date.now();
       if (!(room.rematch[0] && room.rematch[1])) {
         broadcast(room);
         return;
@@ -609,7 +611,6 @@ wss.on("connection", (ws, req) => {
       room.started = false;
       room.starter = 1 - room.starter;
       room.turn = room.starter;
-      room.lastActiveAt = Date.now();
       room.event = { seq: room.event.seq + 1, n: null, by: null };
       broadcast(room);
       saveState();
@@ -644,9 +645,7 @@ setInterval(() => {
       rooms.delete(code);
     }
   }
-  for (const [key, b] of buckets) {
-    if (now - b.start > 15 * 60 * 1000) buckets.delete(key);
-  }
+  pruneBuckets(now);
 }, 60_000).unref();
 
 setInterval(() => saveState(), SAVE_EVERY).unref();
@@ -659,7 +658,11 @@ setInterval(() => {
   });
 }, 15_000).unref();
 
-const shutdown = () => { try { flush(true); } catch { } process.exit(0); };
+const shutdown = () => {
+  clearTimeout(saveTimer);
+  try { flush(true); } catch { }
+  process.exit(0);
+};
 process.on("SIGINT", shutdown);
 process.on("SIGTERM", shutdown);
 process.on("unhandledRejection", e => console.warn("unhandledRejection:", e && e.message));

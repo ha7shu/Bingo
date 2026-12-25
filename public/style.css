@@ -760,9 +760,28 @@ body.game-active .tb-tagline {
   transform: rotate(.4deg)
 }
 
+.sheet-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 10px;
+  margin-bottom: 10px;
+  border-bottom: 1px dashed var(--ink-4);
+}
+
 .sheet-owner {
   margin: 0;
-  transition: color .35s ease
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--serif);
+  font-weight: 700;
+  font-size: 17px;
+  letter-spacing: -.2px;
+  color: var(--ink);
+  transition: color .35s ease;
 }
 
 body.turn-me .sheet.mine .sheet-owner {
@@ -773,24 +792,9 @@ body.turn-them .sheet.theirs .sheet-owner {
   color: var(--pen-red)
 }
 
-.sheet-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  padding-bottom: 10px;
-  margin-bottom: 10px;
-  border-bottom: 1px dashed var(--ink-4);
-}
-
-.sheet-owner {
-  font-family: var(--serif);
-  font-weight: 700;
-  font-size: 17px;
-  letter-spacing: -.2px;
-  color: var(--ink);
-}
-
 .sheet-role {
+  flex: 0 0 auto;
+  white-space: nowrap;
   font-family: var(--hand);
   font-size: 14px;
   color: var(--ink-3);
@@ -852,8 +856,7 @@ body.turn-them .sheet.theirs .sheet-owner {
   font-size: clamp(15px, 2.1vw, 24px);
   font-variant-numeric: tabular-nums;
   cursor: pointer;
-  transition: background .14s ease, border-color .14s ease;
-  will-change: background, border-color;
+  transition: background .14s ease, border-color .14s ease, transform .12s ease;
   contain: layout style paint;
 }
 
@@ -906,7 +909,9 @@ body.turn-them .sheet.theirs .sheet-owner {
 }
 
 .cell.cut::before,
-.cell.cut::after {
+.cell.cut::after,
+.cell.pending::before,
+.cell.pending::after {
   content: "";
   position: absolute;
   left: 50%;
@@ -918,11 +923,13 @@ body.turn-them .sheet.theirs .sheet-owner {
   pointer-events: none;
 }
 
-.cell.cut::before {
+.cell.cut::before,
+.cell.pending::before {
   transform: translate(-50%, -50%) rotate(45deg)
 }
 
-.cell.cut::after {
+.cell.cut::after,
+.cell.pending::after {
   transform: translate(-50%, -50%) rotate(-45deg)
 }
 
@@ -965,24 +972,7 @@ body.turn-them .sheet.theirs .sheet-owner {
 
 .cell.pending::before,
 .cell.pending::after {
-  content: "";
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  width: 76%;
-  height: 1.2px;
-  background: var(--pen-red);
   opacity: .45;
-  border-radius: 2px;
-  pointer-events: none;
-}
-
-.cell.pending::before {
-  transform: translate(-50%, -50%) rotate(45deg)
-}
-
-.cell.pending::after {
-  transform: translate(-50%, -50%) rotate(-45deg)
 }
 
 /* ==========================================================================
@@ -1058,10 +1048,10 @@ body.turn-them .sheet.theirs .sheet-owner {
 
 .sheet.draw .stamp-win svg {
   color: var(--ink-2);
-  animation: stampIn .55s cubic-bezier(.2, 1.4, .4, 1) .25s both;
 }
 
-.sheet.winner .stamp-win svg {
+.sheet.winner .stamp-win svg,
+.sheet.draw .stamp-win svg {
   animation: stampIn .55s cubic-bezier(.2, 1.4, .4, 1) .25s both;
 }
 
@@ -1499,15 +1489,18 @@ body.game-active .chat-toggle {
 
 .chat-msg {
   display: flex;
+  flex-direction: column;
   max-width: 100%;
 }
 
 .chat-msg.mine {
-  justify-content: flex-end;
+  align-items: flex-end;
+  --dx: 10px;
 }
 
 .chat-msg.theirs {
-  justify-content: flex-start;
+  align-items: flex-start;
+  --dx: -10px;
 }
 
 .chat-bubble {
@@ -1957,6 +1950,10 @@ body.game-active .chat-toggle {
     bottom: calc(70px + env(safe-area-inset-bottom, 0px));
     width: min(340px, calc(100vw - 24px));
     max-height: min(440px, calc(100dvh - 110px));
+  }
+
+  .toast {
+    bottom: calc(68px + env(safe-area-inset-bottom, 0px));
   }
 }
 
@@ -2418,10 +2415,6 @@ body.turn-me .sheet.mine {
 }
 
 /* ---- tactile presses ---- */
-.cell {
-  transition: background .14s ease, border-color .14s ease, transform .12s ease;
-}
-
 .cell:not(.locked):active {
   transform: scale(.94);
 }
@@ -2434,20 +2427,6 @@ body.turn-me .sheet.mine {
 }
 
 /* ---- chat ---- */
-.chat-msg {
-  flex-direction: column;
-}
-
-.chat-msg.mine {
-  align-items: flex-end;
-  --dx: 10px;
-}
-
-.chat-msg.theirs {
-  align-items: flex-start;
-  --dx: -10px;
-}
-
 .chat-msg.new {
   animation: msgIn .25s cubic-bezier(.2, .9, .3, 1);
 }

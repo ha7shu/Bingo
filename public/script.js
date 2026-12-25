@@ -18,6 +18,14 @@
   let callTimer = null;
   let wakeTimer = null;
   let aliveTimer = null;
+  let pingInterval = null;
+
+  function clearNetTimers() {
+    clearTimeout(wakeTimer);
+    clearTimeout(callTimer);
+    clearTimeout(aliveTimer);
+    clearTimeout(reconnectTimer);
+  }
 
   let muted = false;
   let chatMuted = false;
@@ -78,8 +86,10 @@
 
   /* ============================ persistence ========================== */
   const loadSession = () => {
-    try { return JSON.parse(localStorage.getItem(SESSION_KEY) || "null"); }
-    catch { return null; }
+    try {
+      const s = JSON.parse(localStorage.getItem(SESSION_KEY) || "null");
+      return s && typeof s === "object" ? s : null;
+    } catch { return null; }
   };
   const saveSession = s => {
     try { localStorage.setItem(SESSION_KEY, JSON.stringify(s)); } catch { }
@@ -533,10 +543,12 @@
   function handleReplaced() {
     if (leaving) return;
     leaving = true;
-    clearTimeout(wakeTimer);
-    clearTimeout(callTimer);
-    clearTimeout(aliveTimer);
-    clearTimeout(reconnectTimer);
+    clearNetTimers();
+    clearInterval(pingInterval);
+    clearTimeout(chatCooldownTimer);
+    showOppTyping(false);
+    typingActive = false;
+    lastTypingSent = 0;
     if (pendingN != null) pendingN = null;
     if ($("turnBanner")) {
       $("turnBanner").dataset.state = "waiting";
@@ -579,6 +591,9 @@
       clearTimeout(callTimer);
       clearTimeout(aliveTimer);
       joining = false;
+      typingActive = false;
+      lastTypingSent = 0;
+      showOppTyping(false);
       if (e && e.code === 4000) return handleReplaced();
       if (pendingN != null) { pendingN = null; if (state) render(); }
       if (leaving) return;
@@ -663,7 +678,7 @@
         history.replaceState(null, "", `?room=${roomCode}`);
         saveSession({
           code: roomCode, token: m.token,
-          player: myPlayer, name: $("name").value.trim()
+          player: myPlayer, name: $("name").value.trim() || loadSession()?.name || ""
         });
         if (m.resumed) toast("Reconnected to your game.");
         return;
@@ -678,6 +693,7 @@
         if (state.event && state.event.n === null && state.event.seq !== lastEventSeq) {
           shouldRoll = true;
           lastTurnAnnounced = null;
+          if (!reduceMotion()) isRolling = true;
         }
         if (state.event) lastEventSeq = state.event.seq;
 
@@ -703,11 +719,8 @@
       old.onopen = old.onmessage = old.onclose = old.onerror = null;
       try { old.close(); } catch { }
     }
-    clearTimeout(wakeTimer);
-    clearTimeout(callTimer);
-    clearTimeout(aliveTimer);
+    clearNetTimers();
     if (pendingN != null) { pendingN = null; if (state) render(); }
-    clearTimeout(reconnectTimer);
     connect();
   }
 
@@ -724,7 +737,7 @@
     }, 6000);
   }
 
-  setInterval(() => {
+  pingInterval = setInterval(() => {
     if (leaving || !ws || ws.readyState !== WebSocket.OPEN) return;
     if (Date.now() - lastMsgAt > 25000) return forceReconnect();
     try { ws.send(JSON.stringify({ type: "ping" })); } catch { }
@@ -860,6 +873,7 @@
 
     prevLineKeys[myPlayer] = new Set(myLines.map(l => l.key));
     prevLineKeys[1 - myPlayer] = new Set(oppLines.map(l => l.key));
+    const wasFirst = firstState;
     firstState = false;
 
     // A draw gets no winner stamp on either sheet.
@@ -889,7 +903,7 @@
     const rematch = Array.isArray(state.rematch) ? state.rematch : [false, false];
     const iReady = !!rematch[myPlayer];
     const themReady = !!rematch[1 - myPlayer];
-    if (finished && themReady && !iReady && !prevOppRematch && !firstState && !oppLeft) {
+    if (finished && themReady && !iReady && !prevOppRematch && !wasFirst && !oppLeft) {
       toast(`${state.names[1 - myPlayer]} wants a rematch`);
     }
     prevOppRematch = finished && themReady;
@@ -925,10 +939,10 @@
 
   let feedShown = [null, null];
   function renderFeed() {
-    const list = state.cut.slice();
+    const appendPending = pendingN != null && !state.cut.includes(pendingN);
+    const list = appendPending ? [...state.cut, pendingN] : state.cut;
     let lastBy = null;
-    if (pendingN != null && !list.includes(pendingN)) {
-      list.push(pendingN);
+    if (appendPending) {
       lastBy = myPlayer;
     } else if (list.length) {
       const ev = state.event;
@@ -981,9 +995,10 @@
     const myActiveTurn = isOwn && !waiting && !oppLeft && myPlayer === state.turn && !state.finished;
     const canTap = myActiveTurn && pendingN == null && !isRolling;
 
-    let cells = el.querySelectorAll(".cell");
-    if (cells.length !== 25) {
+    let cells = el._cells;
+    if (!cells || cells.length !== 25) {
       el.innerHTML = "";
+      cells = [];
       for (let r = 0; r < 5; r++) {
         const row = document.createElement("div");
         row.className = "board-row";
@@ -993,22 +1008,41 @@
           const c = document.createElement("button");
           c.type = "button";
           c.className = "cell";
+          c.dataset.idx = String(i);
           c.setAttribute("role", "gridcell");
           c.tabIndex = i === 0 ? 0 : -1;
           const num = document.createElement("span");
           num.className = "num";
           c.appendChild(num);
           c.addEventListener("focus", () => {
-            el.querySelectorAll(".cell").forEach(x => x.tabIndex = -1);
+            cells.forEach(x => x.tabIndex = -1);
             c.tabIndex = 0;
           });
           row.appendChild(c);
+          cells.push(c);
         }
         el.appendChild(row);
       }
+      el._cells = cells;
       el.addEventListener("keydown", e => handleArrowKeys(e, el));
-      cells = el.querySelectorAll(".cell");
+      el.addEventListener("click", e => {
+        const btn = e.target.closest(".cell");
+        const st = el._boardState;
+        if (!btn || !st) return;
+        const n = st.board[Number(btn.dataset.idx)];
+        if (!st.isOwn || !st.canTap || st.cutSet.has(n)) { rejectTap(btn); return; }
+        if (!send({ type: "call", number: n })) { rejectTap(btn); return; }
+        sfx.scratch();
+        pendingN = n;
+        clearTimeout(callTimer);
+        callTimer = setTimeout(() => { if (pendingN === n) forceReconnect(); }, 4000);
+        freshN = n;
+        clearTimeout(freshT);
+        freshT = setTimeout(() => { freshN = null; }, 700);
+        render();
+      });
     }
+    el._boardState = { isOwn, canTap, cutSet, board };
 
     board.forEach((n, i) => {
       const b = cells[i];
@@ -1037,19 +1071,8 @@
         : `${n}, ${isCut ? "crossed off" : "uncut"}${isOwn && !isCut && canTap ? ", press to call" : ""}`;
       if (b.getAttribute("aria-label") !== label) b.setAttribute("aria-label", label);
 
-      b.setAttribute("aria-disabled", locked ? "true" : "false");
-      b.onclick = () => {
-        if (!isOwn || !canTap || isCut) { rejectTap(b); return; }
-        if (!send({ type: "call", number: n })) { rejectTap(b); return; }
-        sfx.scratch();
-        pendingN = n;
-        clearTimeout(callTimer);
-        callTimer = setTimeout(() => { if (pendingN === n) forceReconnect(); }, 4000);
-        freshN = n;
-        clearTimeout(freshT);
-        freshT = setTimeout(() => { freshN = null; }, 700);
-        render();
-      };
+      const disabledVal = locked ? "true" : "false";
+      if (b.getAttribute("aria-disabled") !== disabledVal) b.setAttribute("aria-disabled", disabledVal);
     });
   }
 
@@ -1083,7 +1106,8 @@
   }
 
   function handleArrowKeys(e, el) {
-    const cells = [...el.querySelectorAll(".cell")];
+    const cells = el._cells;
+    if (!cells) return;
     const idx = cells.indexOf(document.activeElement);
     if (idx < 0) return;
     const r = Math.floor(idx / 5), c = idx % 5;
@@ -1109,12 +1133,20 @@
      every cell settles so a tap can never call the wrong number.
      ================================================================== */
   function rollBoardNumbers(boardEl, board, isOwn) {
-    if (!boardEl || !Array.isArray(board)) return;
+    if (!boardEl || !Array.isArray(board)) {
+      if (isOwn && isRolling) { isRolling = false; if (state) render(); }
+      return;
+    }
     const prevRaf = rollRafs.get(boardEl);
     if (prevRaf) { cancelAnimationFrame(prevRaf); rollRafs.delete(boardEl); }
 
-    const nums = [...boardEl.querySelectorAll(".cell .num")];
-    if (!nums.length) return;
+    const nums = boardEl._cells
+      ? boardEl._cells.map(c => c.firstChild)
+      : [...boardEl.querySelectorAll(".cell .num")];
+    if (!nums.length) {
+      if (isOwn && isRolling) { isRolling = false; if (state) render(); }
+      return;
+    }
     const finals = board.map(String);
 
     if (reduceMotion()) {
@@ -1316,6 +1348,13 @@
     }
   }
 
+  function flashClass(el, cls = "copied", ms = 1400) {
+    if (!el) return;
+    el.classList.add(cls);
+    clearTimeout(el._flashT);
+    el._flashT = setTimeout(() => el.classList.remove(cls), ms);
+  }
+
   function flashCopyBtn(btn, label) {
     if (!btn) return;
     if (!btn.dataset.origLabel) btn.dataset.origLabel = btn.textContent;
@@ -1419,7 +1458,7 @@
     if (!roomCode) return;
     const ok = await copyText(roomCode);
     if (ok) {
-      flashCopyBtn($("inviteCode"), roomCode);
+      flashClass($("inviteCode"));
       toast("Code copied!");
     } else toast(roomCode);
   };
@@ -1447,9 +1486,7 @@
     if (!roomCode) return;
     const ok = await copyText(`Join my BINGO game: ${inviteUrl()}`);
     if (ok) {
-      $("roomTag").classList.add("copied");
-      clearTimeout($("roomTag")._copyT);
-      $("roomTag")._copyT = setTimeout(() => $("roomTag").classList.remove("copied"), 1200);
+      flashClass($("roomTag"), "copied", 1200);
       toast("Invite copied!");
     } else toast(inviteUrl());
   };
@@ -1472,10 +1509,10 @@
       if (!window.confirm("Leave this game? You won't be able to rejoin this room.")) return;
     }
     leaving = true;
-    clearTimeout(wakeTimer);
-    clearTimeout(callTimer);
-    clearTimeout(aliveTimer);
-    clearTimeout(reconnectTimer);
+    clearNetTimers();
+    clearInterval(pingInterval);
+    clearTimeout(chatCooldownTimer);
+    showOppTyping(false);
     if (ws && ws.readyState === WebSocket.OPEN) {
       try { ws.send(JSON.stringify({ type: "leave" })); } catch { }
     }
