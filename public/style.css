@@ -740,6 +740,7 @@ body.turn-them .sheet.theirs .sheet-owner {
 }
 
 .board-wrap {
+  --board-gap: 5px;
   position: relative;
   flex: 0 0 auto;
   width: 100%;
@@ -753,7 +754,7 @@ body.turn-them .sheet.theirs .sheet-owner {
   display: grid;
   grid-template-columns: repeat(5, 1fr);
   grid-template-rows: repeat(5, 1fr);
-  gap: 5px;
+  gap: var(--board-gap);
 }
 
 .cell {
@@ -921,14 +922,14 @@ body.turn-them .sheet.theirs .sheet-owner {
   left: 3%;
   right: 3%;
   height: 1.5px;
-  top: calc(10% + var(--idx) * 20% - 0.75px);
+  top: calc((100% - 4 * var(--board-gap)) / 10 + var(--idx) * ((100% - 4 * var(--board-gap)) / 5 + var(--board-gap)) - 0.75px);
 }
 
 .strike.col {
   top: 3%;
   height: 94%;
   width: 1.5px;
-  left: calc(10% + var(--idx) * 20% - 0.75px);
+  left: calc((100% - 4 * var(--board-gap)) / 10 + var(--idx) * ((100% - 4 * var(--board-gap)) / 5 + var(--board-gap)) - 0.75px);
 }
 
 .strike.diag {
@@ -947,20 +948,6 @@ body.turn-them .sheet.theirs .sheet-owner {
   transform: rotate(-45deg)
 }
 
-.strike.new {
-  animation: strikeIn .45s ease-out both
-}
-
-@keyframes strikeIn {
-  from {
-    opacity: 0
-  }
-
-  to {
-    opacity: 1
-  }
-}
-
 /* Winner stamp */
 .stamp-win {
   position: absolute;
@@ -969,7 +956,7 @@ body.turn-them .sheet.theirs .sheet-owner {
   place-items: center;
   pointer-events: none;
   opacity: 0;
-  transition: opacity .5s ease .25s;
+  transition: opacity .2s ease;
   z-index: 3;
 }
 
@@ -988,11 +975,11 @@ body.turn-them .sheet.theirs .sheet-owner {
 
 .sheet.draw .stamp-win svg {
   color: var(--ink-2);
-  animation: stampIn .55s cubic-bezier(.2, 1.4, .4, 1) both;
+  animation: stampIn .55s cubic-bezier(.2, 1.4, .4, 1) .25s both;
 }
 
 .sheet.winner .stamp-win svg {
-  animation: stampIn .55s cubic-bezier(.2, 1.4, .4, 1) both;
+  animation: stampIn .55s cubic-bezier(.2, 1.4, .4, 1) .25s both;
 }
 
 @keyframes stampIn {
@@ -1059,7 +1046,7 @@ body.turn-them .sheet.theirs .sheet-owner {
     linear-gradient(180deg, var(--kraft-1), var(--kraft-2));
   box-shadow: 0 0 0 1px var(--ink-4) inset;
   z-index: 5;
-  transition: opacity .5s ease, visibility .5s ease;
+  transition: opacity .6s ease, visibility .6s ease, translate .6s cubic-bezier(.4, 0, .2, 1);
 }
 
 .sheet-cover[hidden] {
@@ -1593,8 +1580,8 @@ body.game-active .chat-toggle {
     padding: 14px 14px 10px
   }
 
-  .board {
-    gap: 4px
+  .board-wrap {
+    --board-gap: 4px
   }
 }
 
@@ -1726,8 +1713,8 @@ body.game-active .chat-toggle {
     letter-spacing: 1px
   }
 
-  .board {
-    gap: 4px
+  .board-wrap {
+    --board-gap: 4px
   }
 
   .cell {
@@ -1749,12 +1736,12 @@ body.game-active .chat-toggle {
 
   .strike.row {
     height: 1.3px;
-    top: calc(10% + var(--idx) * 20% - 0.65px)
+    top: calc((100% - 4 * var(--board-gap)) / 10 + var(--idx) * ((100% - 4 * var(--board-gap)) / 5 + var(--board-gap)) - 0.65px)
   }
 
   .strike.col {
     width: 1.3px;
-    left: calc(10% + var(--idx) * 20% - 0.65px)
+    left: calc((100% - 4 * var(--board-gap)) / 10 + var(--idx) * ((100% - 4 * var(--board-gap)) / 5 + var(--board-gap)) - 0.65px)
   }
 
   .strike.diag {
@@ -2022,18 +2009,6 @@ body.game-active .chat-toggle {
 .turn-banner[data-state="ended"] {
   color: var(--pen-green);
   border-color: var(--pen-green);
-}
-
-@keyframes bannerPulse {
-
-  0%,
-  100% {
-    box-shadow: 0 0 0 0 #c4342a33
-  }
-
-  50% {
-    box-shadow: 0 0 0 5px #c4342a00
-  }
 }
 
 body.turn-me .sheet.mine {
@@ -2305,10 +2280,6 @@ body.turn-me .sheet.mine {
 }
 
 /* ---- the opponent's sheet is uncovered at the end of the round ---- */
-.sheet-cover {
-  transition: opacity .6s ease, visibility .6s ease, translate .6s cubic-bezier(.4, 0, .2, 1);
-}
-
 .sheet-cover.lifted {
   opacity: 0;
   visibility: hidden;

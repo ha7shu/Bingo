@@ -258,14 +258,16 @@
     const lag = theirCall ? 0.3 : 0.12;   // let the pencil be heard before the chime
 
     if (myDelta > 0) {
+      const myWord = myDelta === 1 ? "a line" : `${myDelta} lines`;
       toast(oppDelta > 0
-        ? "Both sheets gained a line"
-        : `You completed a line — ${capLines(state.lines[myPlayer])}/5`);
+        ? (myDelta === 1 && oppDelta === 1 ? "Both sheets gained a line" : "Both sheets gained lines")
+        : `You completed ${myWord} — ${capLines(state.lines[myPlayer])}/5`);
       sfx.line(myDelta, lag);
       if (oppDelta > 0) sfx.oppLine(lag + 0.55);
       buzz([40, 30, 60]);
     } else if (oppDelta > 0) {
-      toast(`${state.names[1 - myPlayer]} completed a line — ${capLines(state.lines[1 - myPlayer])}/5`);
+      const oppWord = oppDelta === 1 ? "a line" : `${oppDelta} lines`;
+      toast(`${state.names[1 - myPlayer]} completed ${oppWord} — ${capLines(state.lines[1 - myPlayer])}/5`);
       sfx.oppLine(lag);
     }
   }
@@ -543,6 +545,7 @@
         // restart event. Any state carrying a real number is a call — no roll.
         if (state.event && state.event.n === null && state.event.seq !== lastEventSeq) {
           shouldRoll = true;
+          lastTurnAnnounced = null;
         }
         if (state.event) lastEventSeq = state.event.seq;
 
@@ -735,8 +738,12 @@
     const isDraw = finished && !hasWinner;
     $("sheet1").classList.toggle("draw", isDraw);
     $("sheet2").classList.toggle("draw", isDraw);
-    document.querySelectorAll(".stamp-win text").forEach((t, i) => {
-      const want = isDraw ? (i % 2 === 0 ? "DRAW" : "ROUND TIED") : (i % 2 === 0 ? "BINGO" : "WINNER");
+    document.querySelectorAll(".stamp-win .stamp-main").forEach(t => {
+      const want = isDraw ? "DRAW" : "BINGO";
+      if (t.textContent !== want) t.textContent = want;
+    });
+    document.querySelectorAll(".stamp-win .stamp-sub").forEach(t => {
+      const want = isDraw ? "ROUND TIED" : "WINNER";
       if (t.textContent !== want) t.textContent = want;
     });
 

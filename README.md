@@ -7,8 +7,8 @@ were sitting at the same table, each with a sheet of paper, taking turns
 calling numbers and crossing them off in red ink.
 
 Built with a warm, tactile aesthetic: cream paper sheets on a dark wooden
-desk, pen strokes for every cut, marker sweeps for every completed line,
-and the soft scratch of a pencil on every tap.
+desk, pen strokes for every cut and completed line, and the soft scratch
+of a pencil on every tap.
 
 ---
 
@@ -37,8 +37,10 @@ There's no matchmaking, no accounts, no lobby list. You create a room, get a
 4. **Take turns.** On your turn, tap any uncut number on your own board.
    The cut lands on both sheets at the same time.
 5. **Complete five lines** to win. The winner's sheet gets a red BINGO
-   stamp; the loser's cover lifts so both boards are revealed.
-6. **Play again** as many times as you like. Wins are tallied per room.
+   stamp (or a neutral DRAW stamp if both reach five on the same call);
+   the loser's cover lifts so both boards are revealed.
+6. **Play again** — when both players agree to a rematch, fresh boards
+   are dealt and wins are tallied per room.
 
 ---
 
@@ -47,8 +49,11 @@ There's no matchmaking, no accounts, no lobby list. You create a room, get a
 - **Private rooms** — a 6-character code, nothing public
 - **Invite links** — one click to copy, opens the Join tab pre-filled
 - **Hidden opponent board** — you can't peek until the game is over
+- **Room chat** — text and quick emoji reactions with unread badge
+- **Draws & mutual rematch** — simultaneous fifth lines tie the round;
+  rematches start once both players accept
 - **Reconnection** — refresh or drop off; the seat, the board, and the
-  turn all come back
+  turn all come back (with heartbeat checks and duplicate-tab handling)
 - **Per-room scoreboard** — rematches are cumulative, so the room knows
   who's up
 - **Instant feedback** — taps mark the X on your sheet immediately, before
@@ -56,7 +61,7 @@ There's no matchmaking, no accounts, no lobby list. You create a room, get a
 - **Pencil scratch sound** — every cut, yours or theirs, has the texture
   of graphite on paper
 - **Red pen ink** — cuts are drawn as two crossing strokes, completed lines
-  as marker sweeps across the grid
+  as red pen strokes across the grid
 - **Full keyboard play** — arrow keys move between cells, Enter calls
 
 ---
@@ -85,3 +90,8 @@ git clone https://github.com/ha7shu/Bingo.git
 cd bingo
 npm install
 npm start
+```
+
+Optional environment variables: `PORT` (default `10000`), `STATE_FILE`
+(default `./rooms.json`), `ALLOWED_ORIGINS` (comma-separated origins),
+and `PROXY_HOPS` (default `0`; set to `1` behind a single reverse proxy).

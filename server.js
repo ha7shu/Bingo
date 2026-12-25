@@ -19,6 +19,7 @@ const PROXY_HOPS = Math.max(0, Number(process.env.PROXY_HOPS ?? 0));
 
 const ROOM_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const ROOM_TTL = 30 * 60 * 1000;
+const ROOM_MAX_IDLE = 24 * 60 * 60 * 1000;
 const MAX_ROOMS = 5000;
 
 const MSG_LIMIT = 40;
@@ -207,7 +208,7 @@ function snapshot() {
       code: r.code, boards: r.boards, tokens: r.tokens, names: r.names, cut: r.cut,
       turn: r.turn, starter: r.starter, started: r.started, lines: r.lines, words: r.words,
       wins: r.wins, chat: r.chat, finished: r.finished, winner: r.winner,
-      left: r.left, emptiedAt: r.emptiedAt, event: r.event
+      left: r.left, emptiedAt: r.emptiedAt, lastActiveAt: r.lastActiveAt, event: r.event
     };
   }
   return JSON.stringify(out);
@@ -291,10 +292,13 @@ function loadState() {
         : [];
       r.lastChat = [0, 0];
       r.event = r.event && Number.isInteger(r.event.seq)
-        ? r.event : { seq: 0, n: null, by: null, gained: [0, 0] };
+        ? { seq: r.event.seq, n: r.event.n ?? null, by: r.event.by ?? null }
+        : { seq: 0, n: null, by: null };
       recompute(r);
       r.tokens = r.tokens.map(t => (t && t.length !== 64 ? hashToken(t) : t));
-      r.emptiedAt = r.emptiedAt || Date.now();
+      const now = Date.now();
+      r.emptiedAt = r.emptiedAt || now;
+      r.lastActiveAt = Number(r.lastActiveAt) || now;
       rooms.set(code, r);
     }
     if (rooms.size) console.log(`Restored ${rooms.size} room(s).`);
@@ -324,7 +328,8 @@ function makeRoom() {
     rematch: [false, false],
     left: [false, false],
     emptiedAt: null,
-    event: { seq: 0, n: null, by: null, gained: [0, 0] }
+    lastActiveAt: Date.now(),
+    event: { seq: 0, n: null, by: null }
   };
   rooms.set(code, room);
   return room;
@@ -373,7 +378,10 @@ function publicState(room, viewer, full) {
   };
 }
 
-const send = (ws, p) => { if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(p)); };
+const send = (ws, p) => {
+  if (!ws || ws.readyState !== WebSocket.OPEN) return;
+  try { ws.send(JSON.stringify(p)); } catch { }
+};
 // `full` also ships the chat history; only needed on join / rejoin. Every
 // normal call broadcast stays small (chat used to add up to ~10 KB per move).
 const broadcast = (room, full = false) =>
@@ -448,6 +456,7 @@ wss.on("connection", (ws, req) => {
       room.tokens[slot] = hashToken(token);
       room.names[slot] = name;
       room.emptiedAt = null;
+      room.lastActiveAt = Date.now();
       send(ws, { type: "joined", player, code: room.code, token });
       broadcast(room, true);
       saveState();
@@ -474,6 +483,7 @@ wss.on("connection", (ws, req) => {
       player = slot;
       room.connected[slot] = ws;
       room.emptiedAt = null;
+      room.lastActiveAt = Date.now();
       const name = clean(msg.name, NAME_LEN);
       if (name) room.names[slot] = name;
 
@@ -494,6 +504,7 @@ wss.on("connection", (ws, req) => {
       const text = clean(msg.text, CHAT_LEN);
       if (!text) return;
       room.lastChat[player] = now;
+      room.lastActiveAt = now;
 
       room.chat.push({ from: player, text, ts: now });
       if (room.chat.length > CHAT_MAX) room.chat.shift();
@@ -535,9 +546,10 @@ wss.on("connection", (ws, req) => {
       if (room.cut.includes(n)) return error(ws, "That number has already been cut.");
 
       room.cut.push(n);
-      const before = recompute(room);
-      room.event = { seq: room.event.seq + 1, n, by: player, gained: room.lines.map((l, i) => l - before[i]) };
+      recompute(room);
+      room.event = { seq: room.event.seq + 1, n, by: player };
       room.started = true;
+      room.lastActiveAt = Date.now();
 
       const p0Won = room.lines[0] >= 5;
       const p1Won = room.lines[1] >= 5;
@@ -581,7 +593,8 @@ wss.on("connection", (ws, req) => {
       room.started = false;
       room.starter = 1 - room.starter;
       room.turn = room.starter;
-      room.event = { seq: room.event.seq + 1, n: null, by: null, gained: [0, 0] };
+      room.lastActiveAt = Date.now();
+      room.event = { seq: room.event.seq + 1, n: null, by: null };
       broadcast(room);
       saveState();
       return;
@@ -608,7 +621,10 @@ wss.on("connection", (ws, req) => {
 setInterval(() => {
   const now = Date.now();
   for (const [code, room] of rooms) {
-    if (!room.connected[0] && !room.connected[1] && room.emptiedAt && now - room.emptiedAt > ROOM_TTL) {
+    const bothAway = !room.connected[0] && !room.connected[1] && room.emptiedAt && now - room.emptiedAt > ROOM_TTL;
+    const stale = room.lastActiveAt && now - room.lastActiveAt > ROOM_MAX_IDLE;
+    if (bothAway || stale) {
+      room.connected.forEach(w => { if (w) try { w.close(1000, "Room expired"); } catch { } });
       rooms.delete(code);
     }
   }
