@@ -17,6 +17,7 @@
   let reconnectTimer = null;
   let callTimer = null;
   let wakeTimer = null;
+  let aliveTimer = null;
 
   let muted = false;
   let ac = null;
@@ -36,8 +37,10 @@
 
   let chatOpen = false;
   let unread = 0;
-  let renderedChatCount = 0;
+  let chatInitialized = false;
+  let lastChatTs = 0;
   let chatCooldownUntil = 0;
+  const EMOJI_ONLY_RE = /^(?:(?:\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})*(?:\u200D\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})*)*)|[0-9#*]\uFE0F?\u20E3){1,3}$/u;
 
   const $ = id => document.getElementById(id);
   const letters = ["B", "I", "N", "G", "O"];
@@ -313,8 +316,7 @@
 
     const bubble = document.createElement("div");
     bubble.className = "chat-bubble";
-    const isEmoji = text.length <= 4 &&
-      /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u.test(text);
+    const isEmoji = EMOJI_ONLY_RE.test(text.trim());
     if (isEmoji) bubble.classList.add("emoji");
     bubble.textContent = text;
 
@@ -335,10 +337,21 @@
   function renderFullChat(chat) {
     const log = $("chatLog");
     if (!log) return;
+    const list = Array.isArray(chat) ? chat : [];
     log.innerHTML = "";
-    (chat || []).forEach(m => appendChatMessage(m.from, m.text, false));
+    list.forEach(m => appendChatMessage(m.from, m.text, false));
     scrollChatToBottom();
-    renderedChatCount = (chat || []).length;
+
+    const maxTs = list.reduce((mx, m) => Math.max(mx, Number(m.ts) || 0), 0);
+    if (chatInitialized && !chatOpen) {
+      const missed = list.filter(m => m.from !== myPlayer && (Number(m.ts) || 0) > lastChatTs).length;
+      if (missed > 0) {
+        unread += missed;
+        renderBadge();
+      }
+    }
+    chatInitialized = true;
+    lastChatTs = Math.max(lastChatTs, maxTs);
   }
 
   function sendChat(text) {
@@ -350,7 +363,7 @@
       return;
     }
     chatCooldownUntil = Date.now() + CHAT_COOLDOWN;
-    send({ type: "chat", text: v.slice(0, 80) });
+    send({ type: "chat", text: Array.from(v).slice(0, 80).join("") });
     sfx.chatOut();
   }
 
@@ -403,6 +416,7 @@
     leaving = true;
     clearTimeout(wakeTimer);
     clearTimeout(callTimer);
+    clearTimeout(aliveTimer);
     clearTimeout(reconnectTimer);
     if (pendingN != null) pendingN = null;
     if ($("turnBanner")) {
@@ -444,6 +458,7 @@
     ws.onclose = e => {
       clearTimeout(wakeTimer);
       clearTimeout(callTimer);
+      clearTimeout(aliveTimer);
       if (e && e.code === 4000) return handleReplaced();
       if (pendingN != null) { pendingN = null; if (state) render(); }
       if (leaving) return;
@@ -460,6 +475,7 @@
       catch { return; }
 
       lastMsgAt = Date.now();
+      clearTimeout(aliveTimer);
       if (m.type === "pong") return;
       if (m.type === "replaced") {
         handleReplaced();
@@ -493,7 +509,8 @@
 
       if (m.type === "chat") {
         appendChatMessage(m.from, m.text, true);
-        renderedChatCount++;
+        chatInitialized = true;
+        lastChatTs = Math.max(lastChatTs, Number(m.ts) || 0);
         if (m.from !== myPlayer) {
           if (!chatOpen) { unread++; renderBadge(); }
           sfx.chatIn();
@@ -551,7 +568,9 @@
       old.onopen = old.onmessage = old.onclose = old.onerror = null;
       try { old.close(); } catch { }
     }
+    clearTimeout(wakeTimer);
     clearTimeout(callTimer);
+    clearTimeout(aliveTimer);
     if (pendingN != null) { pendingN = null; if (state) render(); }
     clearTimeout(reconnectTimer);
     connect();
@@ -562,8 +581,12 @@
     if (ws.readyState === WebSocket.CONNECTING) return;
     if (ws.readyState !== WebSocket.OPEN) return forceReconnect();
     const mark = lastMsgAt;
-    try { ws.send(JSON.stringify({ type: "ping" })); } catch { }
-    setTimeout(() => { if (lastMsgAt === mark) forceReconnect(); }, 2500);
+    clearTimeout(aliveTimer);
+    try { ws.send(JSON.stringify({ type: "ping" })); } catch { return forceReconnect(); }
+    aliveTimer = setTimeout(() => {
+      aliveTimer = null;
+      if (!leaving && ws && ws.readyState === WebSocket.OPEN && lastMsgAt === mark) forceReconnect();
+    }, 6000);
   }
 
   setInterval(() => {
@@ -575,6 +598,16 @@
   document.addEventListener("visibilitychange", () => { if (!document.hidden) checkAlive(); });
   window.addEventListener("online", checkAlive);
   window.addEventListener("pageshow", checkAlive);
+
+  function updateTitle() {
+    if (!state) { document.title = "BINGO — Two sheets, one game"; return; }
+    const oppLeft = !!(state.left && state.left[1 - myPlayer]);
+    const waiting = !!state.open || !(state.playersConnected[0] && state.playersConnected[1]);
+    const myActiveTurn = !waiting && !state.finished && !oppLeft && state.turn === myPlayer;
+    document.title = (myActiveTurn && document.hidden)
+      ? "● Your turn — BINGO"
+      : "BINGO — Two sheets, one game";
+  }
 
   function showInvite() {
     $("inviteCard").classList.add("show");
@@ -731,9 +764,7 @@
       announce(`${state.names[state.turn]}'s turn`);
       lastTurnAnnounced = "them";
     }
-    document.title = (myTurn && document.hidden)
-      ? "● Your turn — BINGO"
-      : "BINGO — Two sheets, one game";
+    updateTitle();
 
     scheduleBoardFit();
   }
@@ -1189,6 +1220,7 @@
     leaving = true;
     clearTimeout(wakeTimer);
     clearTimeout(callTimer);
+    clearTimeout(aliveTimer);
     clearTimeout(reconnectTimer);
     if (ws && ws.readyState === WebSocket.OPEN) {
       try { ws.send(JSON.stringify({ type: "leave" })); } catch { }
@@ -1214,12 +1246,7 @@
     if (!muted) { audio(); sfx.chatOut(); }
   };
 
-  document.addEventListener("visibilitychange", () => {
-    if (document.hidden) return;
-    document.title = (state && state.turn === myPlayer && !state.finished)
-      ? "● Your turn — BINGO"
-      : "BINGO — Two sheets, one game";
-  });
+  document.addEventListener("visibilitychange", updateTitle);
 
   document.addEventListener("pointerdown", audio, { once: true });
 

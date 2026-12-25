@@ -15,7 +15,7 @@ const STATE_FILE = process.env.STATE_FILE || path.join(__dirname, "rooms.json");
 const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || "")
   .split(",").map(s => s.trim().toLowerCase()).filter(Boolean);
 
-const PROXY_HOPS = Math.max(0, Number(process.env.PROXY_HOPS ?? 1));
+const PROXY_HOPS = Math.max(0, Number(process.env.PROXY_HOPS ?? 0));
 
 const ROOM_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const ROOM_TTL = 30 * 60 * 1000;
@@ -85,10 +85,24 @@ function clean(value, max) {
 }
 
 const buckets = new Map();
+const MAX_BUCKETS = 10_000;
+function pruneBuckets(now) {
+  for (const [key, b] of buckets) {
+    if (now - b.start > 15 * 60 * 1000) buckets.delete(key);
+  }
+  if (buckets.size >= MAX_BUCKETS) {
+    let drop = buckets.size - MAX_BUCKETS + 1;
+    for (const key of buckets.keys()) {
+      buckets.delete(key);
+      if (--drop <= 0) break;
+    }
+  }
+}
 function hit(kind, ip, { max, window }) {
   const key = kind + "|" + ip;
   const now = Date.now();
   let b = buckets.get(key);
+  if (!b && buckets.size >= MAX_BUCKETS) pruneBuckets(now);
   if (!b || now - b.start > window) { b = { start: now, count: 0 }; buckets.set(key, b); }
   b.count++;
   return b.count <= max;
@@ -114,7 +128,7 @@ app.disable("x-powered-by");
 
 app.use((req, res, next) => {
   const host = String(req.headers.host || "");
-  const hostOk = /^[a-z0-9.\-]+(:\d+)?$/i.test(host);
+  const hostOk = /^(?:[a-z0-9.\-]+|\[[0-9a-f:]+\])(:\d+)?$/i.test(host);
   const connect = ["'self'", ...(hostOk ? [`wss://${host}`, `ws://${host}`] : [])].join(" ");
 
   res.setHeader("Content-Security-Policy", [
@@ -211,9 +225,20 @@ function flush(sync) {
   } catch { return; }
   writing = true;
   fs.writeFile(tmp, data, { mode: 0o600 }, err => {
-    if (err) { writing = false; return; }
-    fs.rename(tmp, STATE_FILE, () => {
+    if (err) {
       writing = false;
+      dirty = true;
+      console.warn("saveState write:", err.message);
+      return;
+    }
+    fs.rename(tmp, STATE_FILE, renameErr => {
+      writing = false;
+      if (renameErr) {
+        dirty = true;
+        console.warn("saveState rename:", renameErr.message);
+        fs.unlink(tmp, () => { });
+        return;
+      }
       if (dirty) { dirty = false; flush(false); }
     });
   });
@@ -474,6 +499,7 @@ wss.on("connection", (ws, req) => {
       if (room.chat.length > CHAT_MAX) room.chat.shift();
 
       room.connected.forEach(w => send(w, { type: "chat", from: player, text, ts: now }));
+      saveState();
       return;
     }
 
