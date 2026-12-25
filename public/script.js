@@ -30,6 +30,9 @@
   // Number-roll intro: fire once per fresh board.
   let shouldRoll = false;
   let lastEventSeq = -1;
+  let isRolling = false;
+  const rollRafs = new WeakMap();
+  let prevOppRematch = false;
 
   let chatOpen = false;
   let unread = 0;
@@ -395,6 +398,20 @@
     return false;
   };
 
+  function handleReplaced() {
+    if (leaving) return;
+    leaving = true;
+    clearTimeout(wakeTimer);
+    clearTimeout(callTimer);
+    clearTimeout(reconnectTimer);
+    if (pendingN != null) pendingN = null;
+    if ($("turnBanner")) {
+      $("turnBanner").dataset.state = "waiting";
+      $("turnBannerText").textContent = "Opened in another tab — reload to take over";
+    }
+    toast("Game opened in another tab. Reload to take over.");
+  }
+
   function connect() {
     ws = new WebSocket(socketURL());
 
@@ -424,7 +441,10 @@
       }
     };
 
-    ws.onclose = () => {
+    ws.onclose = e => {
+      clearTimeout(wakeTimer);
+      clearTimeout(callTimer);
+      if (e && e.code === 4000) return handleReplaced();
       if (pendingN != null) { pendingN = null; if (state) render(); }
       if (leaving) return;
       if (!offlineShown) { offlineShown = true; toast("Connection lost — reconnecting…"); }
@@ -441,9 +461,20 @@
 
       lastMsgAt = Date.now();
       if (m.type === "pong") return;
+      if (m.type === "replaced") {
+        handleReplaced();
+        try { ws && ws.close(); } catch { }
+        return;
+      }
 
       if (m.type === "error") {
-        if (pendingN != null) { pendingN = null; render(); }
+        if (pendingN != null) {
+          clearTimeout(callTimer);
+          clearTimeout(freshT);
+          pendingN = null;
+          freshN = null;
+          if (state) render();
+        }
         if (rejoining) {
           rejoining = false;
           if (m.message === "Session expired.") {
@@ -483,7 +514,6 @@
           code: roomCode, token: m.token,
           player: myPlayer, name: $("name").value.trim()
         });
-        if (myPlayer === 0 && !m.resumed) showInvite();
         if (m.resumed) toast("Reconnected to your game.");
         return;
       }
@@ -560,28 +590,34 @@
 
     if (pendingN != null && state.cut.includes(pendingN)) pendingN = null;
 
-    const waiting = !(state.playersConnected[0] && state.playersConnected[1]);
+    const oppLeft = !!(state.left && state.left[1 - myPlayer]);
+    const open = !!state.open && !oppLeft;
+    const waiting = open || !(state.playersConnected[0] && state.playersConnected[1]);
     const finished = state.finished;
     const hasWinner = state.winner === 0 || state.winner === 1;
-    const myTurn = !waiting && !finished && state.turn === myPlayer && pendingN == null;
+    const myActiveTurn = !waiting && !finished && !oppLeft && state.turn === myPlayer;
+    const myTurn = myActiveTurn && pendingN == null && !isRolling;
 
     let noteState = "idle";
     let noteText = "";
-    if (finished) {
+    if (oppLeft) {
+      noteState = "ended";
+      noteText = `${state.names[1 - myPlayer]} left the game`;
+    } else if (finished) {
       noteState = "ended";
       noteText = hasWinner ? `${state.names[state.winner]} wins` : "It's a draw";
-    } else if (waiting && state.started) {
-      noteState = "waiting";
-      noteText = "Opponent disconnected — waiting to reconnect";
-    } else if (waiting) {
+    } else if (open) {
       noteState = "waiting";
       noteText = "Waiting for your friend…";
+    } else if (waiting) {
+      noteState = "waiting";
+      noteText = "Opponent disconnected — waiting to reconnect";
     } else if (pendingN != null) {
-      noteState = "theirs";
-      noteText = `Calling ${pendingN}…`;
-    } else if (myTurn) {
       noteState = "mine";
-      noteText = "Your turn — tap a number";
+      noteText = `Calling ${pendingN}…`;
+    } else if (myActiveTurn) {
+      noteState = "mine";
+      noteText = isRolling ? "Shuffling your sheet…" : "Your turn — tap a number";
     } else {
       noteState = "theirs";
       noteText = `${state.names[state.turn]} is choosing…`;
@@ -595,8 +631,12 @@
     }
     renderFeed();
 
-    document.body.classList.toggle("turn-me", myTurn);
-    document.body.classList.toggle("turn-them", !waiting && !finished && !myTurn);
+    document.body.classList.toggle("turn-me", myActiveTurn);
+    document.body.classList.toggle("turn-them", !waiting && !finished && !oppLeft && !myActiveTurn);
+
+    $("game").classList.toggle("waiting", open);
+    if (open) showInvite();
+    else $("inviteCard").classList.remove("show");
 
     const scoreboard = $("scoreboard");
     if (!waiting && state.wins) {
@@ -642,8 +682,8 @@
     // (a call, a reconnect) never re-triggers it.
     if (shouldRoll) {
       shouldRoll = false;
-      rollBoardNumbers($("board1"));
-      if (state.boards[1 - myPlayer]) rollBoardNumbers($("board2"));
+      rollBoardNumbers($("board1"), myBoard, true);
+      if (state.boards[1 - myPlayer]) rollBoardNumbers($("board2"), oppBoard, false);
     }
 
     renderStrikes($("strikes1"), myLines, myPrev);
@@ -668,12 +708,26 @@
     });
 
     $("game").classList.toggle("finished", finished);
-    $("oppBar").hidden = false;
+    $("oppBar").hidden = open;
     document.body.classList.toggle("round-over", finished);
-    $("playAgain").hidden = !finished;
+
+    const rematch = Array.isArray(state.rematch) ? state.rematch : [false, false];
+    const iReady = !!rematch[myPlayer];
+    const themReady = !!rematch[1 - myPlayer];
+    if (finished && themReady && !iReady && !prevOppRematch && !firstState && !oppLeft) {
+      toast(`${state.names[1 - myPlayer]} wants a rematch`);
+    }
+    prevOppRematch = finished && themReady;
+
+    const pa = $("playAgain");
+    pa.hidden = !finished || oppLeft;
+    pa.disabled = iReady;
+    pa.classList.toggle("waiting", iReady);
+    pa.classList.toggle("accept", themReady && !iReady);
+    pa.textContent = iReady ? "Waiting for rematch…" : themReady ? "Accept rematch" : "Play again";
 
     if (myTurn && lastTurnAnnounced !== "me") { announce("Your turn"); lastTurnAnnounced = "me"; }
-    else if (!myTurn && !waiting && !finished && lastTurnAnnounced !== "them") {
+    else if (!myTurn && !waiting && !finished && !oppLeft && lastTurnAnnounced !== "them") {
       announce(`${state.names[state.turn]}'s turn`);
       lastTurnAnnounced = "them";
     }
@@ -737,8 +791,10 @@
   }
 
   function renderBoard(el, board, isOwn, cutSet) {
-    const waiting = !(state.playersConnected[0] && state.playersConnected[1]);
-    const myTurn = isOwn && !waiting && myPlayer === state.turn && !state.finished && pendingN == null;
+    const oppLeft = !!(state.left && state.left[1 - myPlayer]);
+    const waiting = !!state.open || !(state.playersConnected[0] && state.playersConnected[1]);
+    const myActiveTurn = isOwn && !waiting && !oppLeft && myPlayer === state.turn && !state.finished;
+    const canTap = myActiveTurn && pendingN == null && !isRolling;
 
     if (el.children.length !== 25) {
       el.innerHTML = "";
@@ -768,26 +824,28 @@
       let cls = "cell";
       if (isCut) cls += " cut";
       if (isOwn && pendingN === n) cls += " pending";
-      if (isOwn && !isCut && !myTurn) cls += " disabled";
+      if (isOwn && !isCut && !myActiveTurn) cls += " disabled";
       if (isCut && n === freshN) cls += " fresh";
-      const locked = !isOwn || !myTurn || isCut;
+      const locked = !isOwn || !canTap || isCut;
       if (locked) cls += " locked";
       if (b.className !== cls) b.className = cls;
 
       // While the intro roll is running, leave the displayed text alone —
-      // the true value is still written to the DOM by rollBoardNumbers()
-      // when the animation finishes. Game state is unaffected.
+      // the true value is written by rollBoardNumbers() when settled.
       const txt = String(n);
-      if (!num.classList.contains("rolling") && num.textContent !== txt) {
+      const cellRolling = num.classList.contains("rolling");
+      if (!cellRolling && num.textContent !== txt) {
         num.textContent = txt;
       }
 
-      const label = `${n}, ${isCut ? "crossed off" : "uncut"}${isOwn && !isCut && myTurn ? ", press to call" : ""}`;
+      const label = cellRolling
+        ? "Shuffling"
+        : `${n}, ${isCut ? "crossed off" : "uncut"}${isOwn && !isCut && canTap ? ", press to call" : ""}`;
       if (b.getAttribute("aria-label") !== label) b.setAttribute("aria-label", label);
 
       b.setAttribute("aria-disabled", locked ? "true" : "false");
       b.onclick = () => {
-        if (!isOwn || !myTurn || isCut || pendingN != null) { rejectTap(b); return; }
+        if (!isOwn || !canTap || isCut) { rejectTap(b); return; }
         if (!send({ type: "call", number: n })) { rejectTap(b); return; }
         sfx.scratch();
         pendingN = n;
@@ -852,17 +910,29 @@
      overwrite the text while the animation runs — the underlying number
      the game logic uses is never touched. Reduced-motion skips it.
 
-     Settle times run from roughly 1.24 s (top-left) up to ~1.77 s
-     (bottom-right), i.e. about one second longer than the earlier
-     0.24–0.77 s schedule. The flicker interval is unchanged.
+     Settle times run from roughly 0.48–0.57 s (top-left) up to
+     ~0.92–1.01 s (bottom-right). Cells on your sheet stay locked until
+     every cell settles so a tap can never call the wrong number.
      ================================================================== */
-  function rollBoardNumbers(boardEl) {
-    if (!boardEl) return;
-    if (reduceMotion()) return;
+  function rollBoardNumbers(boardEl, board, isOwn) {
+    if (!boardEl || !Array.isArray(board)) return;
+    const prevRaf = rollRafs.get(boardEl);
+    if (prevRaf) { cancelAnimationFrame(prevRaf); rollRafs.delete(boardEl); }
+
     const nums = [...boardEl.querySelectorAll(".cell .num")];
     if (!nums.length) return;
+    const finals = board.map(String);
 
-    const finals = nums.map(n => n.textContent);
+    if (reduceMotion()) {
+      nums.forEach((el, i) => {
+        el.classList.remove("rolling");
+        if (el.textContent !== finals[i]) el.textContent = finals[i];
+      });
+      if (isOwn && isRolling) { isRolling = false; if (state) render(); }
+      return;
+    }
+
+    if (isOwn) isRolling = true;
     const start = performance.now();
 
     // Stagger settle times from the top-left corner so the board "fills in".
@@ -888,10 +958,18 @@
         }
       });
       if (tick) lastTick = t;
-      if (pending) requestAnimationFrame(step);
-      else nums.forEach(n => n.classList.remove("rolling"));
+      if (pending) {
+        rollRafs.set(boardEl, requestAnimationFrame(step));
+      } else {
+        rollRafs.delete(boardEl);
+        nums.forEach(n => n.classList.remove("rolling"));
+        if (isOwn) {
+          isRolling = false;
+          if (state) render();
+        }
+      }
     }
-    requestAnimationFrame(step);
+    rollRafs.set(boardEl, requestAnimationFrame(step));
   }
 
   /* ========================== board fitting ========================== */
@@ -922,6 +1000,8 @@
     if (isColumn) {
       const bar = $("oppBar");
       if (bar && bar.offsetParent !== null) usableH -= bar.offsetHeight + gap;
+      const inv = $("inviteCard");
+      if (inv && inv.offsetParent !== null) usableH -= inv.offsetHeight + gap;
       const feed = $("callFeed");
       if (feed && feed.offsetParent !== null) usableH -= feed.offsetHeight + gap;
     }
@@ -1091,7 +1171,10 @@
 
   $("cover2").addEventListener("click", () => rejectTap($("cover2").querySelector(".cover-inner")));
 
-  $("playAgain").onclick = () => send({ type: "restart" });
+  $("playAgain").onclick = () => {
+    if ($("playAgain").disabled) return;
+    send({ type: "restart" });
+  };
 
   $("resumeChip").onclick = () => {
     const s = loadSession();
@@ -1099,7 +1182,17 @@
   };
 
   $("leave").onclick = () => {
+    const oppLeft = !!(state && state.left && state.left[1 - myPlayer]);
+    if (state && !state.finished && !state.open && !oppLeft) {
+      if (!window.confirm("Leave this game? You won't be able to rejoin this room.")) return;
+    }
     leaving = true;
+    clearTimeout(wakeTimer);
+    clearTimeout(callTimer);
+    clearTimeout(reconnectTimer);
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      try { ws.send(JSON.stringify({ type: "leave" })); } catch { }
+    }
     clearSession();
     try { ws && ws.close(); } catch { }
     location.href = location.pathname;
@@ -1108,7 +1201,10 @@
   $("code").addEventListener("input", e => {
     e.target.value = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 6);
   });
-  $("name").addEventListener("keydown", e => { if (e.key === "Enter") $("create").click(); });
+  $("name").addEventListener("keydown", e => {
+    if (e.key !== "Enter") return;
+    $($("tabs").dataset.active === "join" ? "join" : "create").click();
+  });
   $("code").addEventListener("keydown", e => { if (e.key === "Enter") $("join").click(); });
 
   $("mute").onclick = () => {

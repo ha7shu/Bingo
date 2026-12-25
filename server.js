@@ -193,7 +193,7 @@ function snapshot() {
       code: r.code, boards: r.boards, tokens: r.tokens, names: r.names, cut: r.cut,
       turn: r.turn, starter: r.starter, started: r.started, lines: r.lines, words: r.words,
       wins: r.wins, chat: r.chat, finished: r.finished, winner: r.winner,
-      emptiedAt: r.emptiedAt, event: r.event
+      left: r.left, emptiedAt: r.emptiedAt, event: r.event
     };
   }
   return JSON.stringify(out);
@@ -254,6 +254,9 @@ function loadState() {
       r.finished = !!r.finished;
       // A finished room may legitimately have no winner (a draw) — keep null.
       r.winner = r.finished && (r.winner === 0 || r.winner === 1) ? r.winner : null;
+      r.rematch = [false, false];
+      r.left = Array.isArray(r.left) && r.left.length === 2
+        ? r.left.map(Boolean) : [false, false];
       r.wins = Array.isArray(r.wins) && r.wins.length === 2
         ? r.wins.map(w => (Number.isInteger(w) && w > 0 ? w : 0)) : [0, 0];
       r.chat = Array.isArray(r.chat)
@@ -293,6 +296,8 @@ function makeRoom() {
     lastChat: [0, 0],
     finished: false,
     winner: null,
+    rematch: [false, false],
+    left: [false, false],
     emptiedAt: null,
     event: { seq: 0, n: null, by: null, gained: [0, 0] }
   };
@@ -336,6 +341,9 @@ function publicState(room, viewer, full) {
     ...(full ? { chat: room.chat } : {}),
     finished: room.finished,
     winner: room.winner,
+    rematch: room.rematch,
+    left: room.left,
+    open: room.tokens[0] === null || room.tokens[1] === null,
     playersConnected: room.connected.map(Boolean)
   };
 }
@@ -348,7 +356,7 @@ const broadcast = (room, full = false) =>
 const error = (ws, message) => send(ws, { type: "error", message });
 
 /* --------------------------- ws connection --------------------------- */
-const VALID_TYPES = new Set(["create", "join", "rejoin", "call", "restart", "chat", "ping"]);
+const VALID_TYPES = new Set(["create", "join", "rejoin", "call", "restart", "chat", "leave", "ping"]);
 
 wss.on("connection", (ws, req) => {
   const ip = clientIp(req);
@@ -429,10 +437,13 @@ wss.on("connection", (ws, req) => {
       const token = String(msg.token || "").slice(0, 128);
       const found = rooms.get(code);
       const slot = found ? findSlot(found, token) : -1;
-      if (slot === -1) { hit("guess", ip, GUESS_LIMIT); return error(ws, "Session expired."); }
+      if (slot === -1 || found.left[slot]) { hit("guess", ip, GUESS_LIMIT); return error(ws, "Session expired."); }
 
       const old = found.connected[slot];
-      if (old && old !== ws) { try { old.close(); } catch { } }
+      if (old && old !== ws) {
+        send(old, { type: "replaced" });
+        try { old.close(4000, "Replaced"); } catch { }
+      }
 
       room = found;
       player = slot;
@@ -466,8 +477,29 @@ wss.on("connection", (ws, req) => {
       return;
     }
 
+    /* -------- leave -------- */
+    if (msg.type === "leave") {
+      if (room.connected[player] === ws) room.connected[player] = null;
+      room.rematch[player] = false;
+      room.left[player] = true;
+      const code = room.code;
+      const leavingRoom = room;
+      room = null;
+      player = null;
+      const isOpen = leavingRoom.tokens[0] === null || leavingRoom.tokens[1] === null;
+      if ((leavingRoom.left[0] && leavingRoom.left[1]) || isOpen) {
+        rooms.delete(code);
+      } else {
+        if (!leavingRoom.connected[0] && !leavingRoom.connected[1]) leavingRoom.emptiedAt = Date.now();
+        broadcast(leavingRoom);
+      }
+      saveState();
+      return;
+    }
+
     /* -------- call -------- */
     if (msg.type === "call") {
+      if (room.left[0] || room.left[1]) return error(ws, "Your friend left the game.");
       if (room.finished) return error(ws, "The game is over.");
       if (!(room.connected[0] && room.connected[1])) return error(ws, "Wait for your friend to join.");
       if (room.turn !== player) return error(ws, "It is not your turn.");
@@ -506,13 +538,20 @@ wss.on("connection", (ws, req) => {
     /* -------- restart -------- */
     if (msg.type === "restart") {
       if (!room.finished) return;
+      if (room.left[0] || room.left[1]) return error(ws, "Your friend left the game.");
       if (!(room.connected[0] && room.connected[1])) return error(ws, "Wait for your friend to join.");
+      room.rematch[player] = true;
+      if (!(room.rematch[0] && room.rematch[1])) {
+        broadcast(room);
+        return;
+      }
       room.boards = [newBoard(), newBoard()];
       room.cut = [];
       room.lines = [0, 0];
       room.words = [[], []];
       room.finished = false;
       room.winner = null;
+      room.rematch = [false, false];
       room.started = false;
       room.starter = 1 - room.starter;
       room.turn = room.starter;
@@ -528,8 +567,13 @@ wss.on("connection", (ws, req) => {
     if (left <= 0) connsPerIp.delete(ip); else connsPerIp.set(ip, left);
 
     if (!room || player === null) return;
-    if (room.connected[player] === ws) room.connected[player] = null;
-    if (!room.connected[0] && !room.connected[1]) room.emptiedAt = Date.now();
+    if (room.connected[player] !== ws) return;
+    room.connected[player] = null;
+    room.rematch[player] = false;
+    if (!room.connected[0] && !room.connected[1]) {
+      room.emptiedAt = Date.now();
+      saveState();
+    }
     broadcast(room);
   });
 });

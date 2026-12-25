@@ -99,16 +99,6 @@
           <button id="resumeChip" class="resume" hidden type="button">
             ↻ Resume your game <b id="resumeCode">------</b>
           </button>
-
-          <div class="pc-invite" id="inviteCard">
-            <div class="inv-label">Invite code</div>
-            <div class="inv-code" id="inviteCode">------</div>
-            <div class="inv-link" id="inviteLink"></div>
-            <div class="inv-actions">
-              <button id="copyInviteLobby" class="btn primary" type="button">Copy invite link</button>
-              <button id="nativeShare" class="btn" type="button">Share</button>
-            </div>
-          </div>
         </div>
       </section>
 
@@ -163,6 +153,16 @@
             </span>
           </footer>
         </article>
+
+        <aside class="pc-invite" id="inviteCard" aria-label="Invite your friend">
+          <div class="inv-label">Invite a friend</div>
+          <div class="inv-code" id="inviteCode">------</div>
+          <div class="inv-link" id="inviteLink"></div>
+          <div class="inv-actions">
+            <button id="copyInviteLobby" class="btn primary" type="button">Copy invite link</button>
+            <button id="nativeShare" class="btn" type="button">Share</button>
+          </div>
+        </aside>
 
         <aside class="call-feed" id="callFeed" aria-label="Last numbers called">
           <span class="cf-title">last calls</span>

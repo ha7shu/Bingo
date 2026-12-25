@@ -565,16 +565,32 @@ body.game-active .tb-tagline {
 
 .pc-invite {
   display: none;
-  margin-top: 20px;
-  padding: 16px;
-  border-radius: var(--radius);
-  border: 1px dashed var(--ink-4);
-  background: #00000006;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: min(100%, 420px);
+  padding: 28px 24px;
+  border-radius: var(--radius-lg);
+  background: linear-gradient(180deg, var(--paper-1), var(--paper-2));
+  color: var(--ink);
+  box-shadow:
+    0 1px 0 #ffffff55 inset,
+    0 0 0 1px #00000010,
+    0 12px 26px #00000055,
+    0 32px 64px #0000003a;
   text-align: center;
+  transform: rotate(.4deg);
+  z-index: 1;
 }
 
-.pc-invite.show {
-  display: block
+.game.waiting .pc-invite.show {
+  display: flex;
+}
+
+.game.waiting .sheet.theirs,
+.game.waiting .call-feed,
+.game.waiting .opp-bar {
+  display: none;
 }
 
 .inv-label {
@@ -1169,6 +1185,29 @@ body.turn-them .sheet.theirs .sheet-owner {
 
 .play-again:not([hidden]) {
   animation: paIn .35s ease-out
+}
+
+.play-again:disabled,
+.play-again.waiting {
+  background: #4a453c;
+  cursor: default;
+  box-shadow:
+    0 0 0 4px var(--paper-1),
+    0 0 0 6px #4a453c,
+    0 14px 32px #00000088;
+}
+
+.play-again.accept {
+  background: var(--pen-red);
+  box-shadow:
+    0 0 0 4px var(--paper-1),
+    0 0 0 6px var(--pen-red),
+    0 18px 40px #000000aa,
+    0 0 32px #c4342a66;
+}
+
+.play-again.accept:hover {
+  background: var(--pen-red-hi);
 }
 
 @keyframes paIn {
@@ -1777,6 +1816,17 @@ body.game-active .chat-toggle {
     letter-spacing: 6px
   }
 
+  .pc-invite {
+    order: -1;
+    width: 100%;
+    padding: 14px 16px;
+    transform: none;
+  }
+
+  .inv-actions {
+    margin-top: 10px;
+  }
+
   .chat-toggle {
     bottom: calc(12px + env(safe-area-inset-bottom, 0px));
     right: 12px;
@@ -1866,6 +1916,24 @@ body.game-active .chat-toggle {
 
   .sheet.theirs {
     display: flex
+  }
+
+  .game.waiting .sheet.theirs {
+    display: none
+  }
+
+  .pc-invite {
+    width: min(44vw, 340px);
+    padding: 14px 14px;
+  }
+
+  .inv-code {
+    font-size: 22px;
+    letter-spacing: 5px;
+  }
+
+  .inv-actions {
+    margin-top: 8px;
   }
 
   .sheet-cover {
